@@ -25,3 +25,20 @@ Testes cobrem borda, interior/exterior, regiões sobrepostas, zero detecções e
 ## Ensaio real executado
 
 Em MooTrack360 `annotated_prefix.mp4`, quadros 1–5, recortes 512/64 e limiar 0,35, a região de teste cobriu o quadro inteiro. Foram emitidos cinco eventos count=1, com offsets 0, 67, 133, 200 e 267 ms, e cinco registros na fila. O GT MOT correspondente contém três caixas por quadro: erro absoluto 2 em cada quadro, média 2 e subcontagem total 10 nas cinco observações. A referência temporal e a comparação foram verificadas por frame, conforme protocolo de escala da avaliação de detector. Esse trecho já foi usado no ajuste; o ensaio comprova emissão real e evidencia subcontagem, sem ser avaliação independente. Artefatos locais: `../cv-monitoring/artifacts/ocupacao-v2.jsonl` e `ocupacao.sqlite3`. Não equivale a cinco bovinos distintos: são cinco observações temporais.
+
+## Métricas por região em um vídeo reservado
+
+Depois da avaliação contínua, compare as detecções com os rótulos do mesmo
+vídeo. Use um JSON de regiões revisado para o enquadramento dessa câmera.
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/evaluate_region_occupancy.py \
+  --database artifacts/avaliacao/video3.sqlite3 \
+  --video datasets/cow_tracking/extracted/tracking_new/video3/video3.mp4 \
+  --areas configs/areas-revisadas.json --source-id video3 \
+  --output artifacts/avaliacao/video3-ocupacao.json
+```
+
+O MAE é a média do erro absoluto por quadro. O viés é a média de
+`contagem estimada − contagem de referência`. Ambas usam o centro da caixa
+e incluem pontos na borda de cada polígono.
