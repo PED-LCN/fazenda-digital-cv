@@ -10,16 +10,25 @@ from fazenda_cv.domain import Detection
 from fazenda_cv.integration_events import EventType, IntegrationEvent
 
 
-def count_by_region(
+def indices_by_region(
     centers: Iterable[tuple[float, float]], area: MonitoringArea, image_size: tuple[int, int]
-) -> dict[str, int]:
+) -> dict[str, list[int]]:
     width, height = image_size
     if width <= 0 or height <= 0:
         raise ValueError("Dimensões da imagem devem ser positivas")
     points = [(x / width, y / height) for x, y in centers]
     return {
-        region: sum(polygon.locate(point) != Location.OUTSIDE for point in points)
+        region: [i for i, point in enumerate(points) if polygon.locate(point) != Location.OUTSIDE]
         for region, polygon in area.regions.items()
+    }
+
+
+def count_by_region(
+    centers: Iterable[tuple[float, float]], area: MonitoringArea, image_size: tuple[int, int]
+) -> dict[str, int]:
+    return {
+        region: len(indices)
+        for region, indices in indices_by_region(centers, area, image_size).items()
     }
 
 

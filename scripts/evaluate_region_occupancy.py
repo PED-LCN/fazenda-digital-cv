@@ -13,7 +13,8 @@ import cv2
 from fazenda_cv.areas import load_areas
 from fazenda_cv.domain import Detection
 from fazenda_cv.long_evaluation import file_hash
-from fazenda_cv.occupancy import count_by_region
+from fazenda_cv.model_qualification import score_frame
+from fazenda_cv.occupancy import indices_by_region
 
 
 def evaluate(database: Path, video: Path, areas: Path, source_id: str) -> dict:
@@ -22,6 +23,7 @@ def evaluate(database: Path, video: Path, areas: Path, source_id: str) -> dict:
         raise ValueError("Configure ao menos uma região para avaliar")
     sums = dict.fromkeys(area.regions, 0)
     absolute = sums.copy()
+    totals = {region: dict(tp=0, fp=0, fn=0, exact_with_box_errors=0) for region in area.regions}
 
     with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
         metadata = dict(db.execute("SELECT id, spec FROM metadata"))
@@ -44,20 +46,33 @@ def evaluate(database: Path, video: Path, areas: Path, source_id: str) -> dict:
 
         for (payload,) in db.execute("SELECT payload FROM frames ORDER BY frame"):
             record = json.loads(payload)
-            predicted = count_by_region(
-                (Detection(**box).center for box in record["detections"]), area, size
+            boxes = [Detection(**box) for box in record["detections"]]
+            references = [tuple(label["xyxy"]) for label in record["labels"]]
+            predicted = indices_by_region((box.center for box in boxes), area, size)
+            expected = indices_by_region(
+                (((x1 + x2) / 2, (y1 + y2) / 2) for x1, y1, x2, y2 in references), area, size
             )
-            references = []
-            for box in record["labels"]:
-                x1, y1, x2, y2 = box["xyxy"]
-                references.append(((x1 + x2) / 2, (y1 + y2) / 2))
-            expected = count_by_region(references, area, size)
-            for region in area.regions:
-                error = predicted[region] - expected[region]
+            for region, indices in predicted.items():
+                score = score_frame(
+                    [boxes[i] for i in indices], [references[i] for i in expected[region]]
+                )
+                counts = totals[region]
+                counts["tp"] += score.true_positive
+                counts["fp"] += score.false_positive
+                counts["fn"] += score.false_negative
+                error = len(indices) - len(expected[region])
+                counts["exact_with_box_errors"] += error == 0 and score.false_positive > 0
                 sums[region] += error
                 absolute[region] += abs(error)
 
+    for counts in totals.values():
+        tp, fp, fn = counts["tp"], counts["fp"], counts["fn"]
+        counts["precision"] = tp / (tp + fp) if tp + fp else None
+        counts["recall"] = tp / (tp + fn) if tp + fn else None
+
     return {
+        "box_iou_threshold": 0.5,
+        "box_metrics": totals,
         "source_id": source_id,
         "frames": frames,
         "video_sha256": spec["video_sha256"],

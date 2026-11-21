@@ -68,3 +68,41 @@ def test_regional_error_and_bias_use_identical_geometry_for_boxes(monkeypatch, t
         "left": {"mae": 1.0, "bias": -1.0},
         "right": {"mae": 1.0, "bias": 0.0},
     }
+    assert report["box_metrics"]["left"] == {
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "exact_with_box_errors": 0,
+        "precision": None,
+        "recall": 0.0,
+    }
+    # Two duplicate predictions for the first animal leave the second animal unpaired.
+    duplicates = [asdict(Detection(2, 2, 12, 12, conf, 0)) for conf in (0.8, 0.9)]
+    payload = {
+        "labels": [{"xyxy": [2, 2, 12, 12]}, {"xyxy": [25, 40, 35, 50]}],
+        "detections": duplicates,
+    }
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE frames SET payload=? WHERE frame=1", (json.dumps(payload),))
+    report = evaluate(database, video, areas, "cam")
+    assert report["regions"]["left"] == {"mae": 0.5, "bias": -0.5}
+    assert report["box_metrics"]["left"] == {
+        "tp": 1,
+        "fp": 1,
+        "fn": 2,
+        "exact_with_box_errors": 1,
+        "precision": 0.5,
+        "recall": 1 / 3,
+    }
+
+
+def test_one_prediction_can_match_only_one_touching_cow():
+    from fazenda_cv.model_qualification import match_boxes
+
+    group = Detection(0, 0, 20, 10, 0.95, 0)
+    cows = [(0, 0, 10, 10), (10, 0, 20, 10)]
+    pairs = match_boxes([group], cows)
+    assert len(pairs) == 1
+    assert pairs[0][0] == 0 and pairs[0][2] == 0.5
+    with pytest.raises(ValueError, match="iou_threshold"):
+        match_boxes([], [], iou_threshold=0)

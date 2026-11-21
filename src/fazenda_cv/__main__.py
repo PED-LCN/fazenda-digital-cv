@@ -407,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
                     event_file.write(payload + "\n")
                     event_file.flush()
             if args.annotated or args.preview:
-                image = pipeline.annotate(frame, result)
+                image = pipeline.annotate(frame, result, area=area)
                 if area:
                     image = annotate_areas(image, area)
                 height, width = image.shape[:2]
