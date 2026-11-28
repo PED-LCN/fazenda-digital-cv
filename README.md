@@ -7,6 +7,10 @@ janela Godot / vídeo / RTSP → detector substituível → rastreador → linha
                                                               ↘ vídeo anotado opcional
 ```
 
+## Visão geral e resultados do projeto
+
+Para entender a arquitetura, o funcionamento e o estado das frentes de CV e ERP, leia o [guia do projeto](docs/GUIA_PROJETO.md). O [relatório técnico de CV](docs/RELATORIO_CV.md) reúne a evolução, os comparativos de modelos, as métricas e as limitações. Os resultados experimentais citados pertencem a branches e worktrees próprias; os comandos abaixo descrevem o código desta `main`.
+
 ## Preparar o ambiente
 
 Requer Python 3.12. Para a demonstração Godot em Linux, também requer FFmpeg, `xprop` e uma sessão X11 ou XWayland. `ffplay` é opcional para prévia ao vivo.
