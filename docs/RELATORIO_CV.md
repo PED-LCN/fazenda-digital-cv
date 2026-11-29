@@ -1,6 +1,6 @@
 # Fazenda Digital — relatório técnico de visão computacional
 
-**Corte:** 28/11/2026. Os documentos experimentais e artefatos citados por caminho local ainda não foram publicados na `main`; os números e protocolos essenciais estão reproduzidos neste relatório. **Escopo:** resultados locais registrados nas branches e worktrees do projeto; não equivale a versão implantada. As métricas de estudos diferentes têm cenas, amostras, modelos e protocolos distintos e não devem ser comparadas como se fossem um único benchmark.
+**Corte inicial:** 28/11/2026; atualização: 29/11/2026. Os documentos experimentais e artefatos citados por caminho local ainda não foram publicados na `main`; os números e protocolos essenciais estão reproduzidos neste relatório. **Escopo:** resultados locais registrados nas branches e worktrees do projeto; não equivale a versão implantada. As métricas de estudos diferentes têm cenas, amostras, modelos e protocolos distintos e não devem ser comparadas como se fossem um único benchmark.
 
 ## Objetivo, arquitetura e medidas
 
@@ -69,3 +69,36 @@ O protótipo de alerta de aglomeração gerou **6 alertas correspondentes, 23 ex
 ## Síntese
 
 O primeiro MVP demonstrou aquisição de vídeo, inferência, rastreamento, eventos e integração local. A fase seguinte produziu avaliações longas e comparações reproduzíveis, identificando YOLO11l como candidato mais promissor em alguns cenários. O aceite de campo permanece pendente: desempenho varia por região e animal, os acessos e alertas têm erros, e a vazão medida em CPU é inferior à taxa nativa de vídeo. A próxima decisão de modelo deve seguir uma bateria anotada da situação real e medição no hardware de implantação.
+
+## Atualização de 29/11/2026 — novos ensaios e integração
+
+### Avaliação oficial de uma hora com referência anotada
+
+Não há registro de novo treinamento de pesos nesta rodada. Os novos resultados vêm de avaliações mais longas do checkpoint já treinado. O checkpoint **MooTrack360 YOLO11l** foi executado congelado no vídeo oficial de teste, com entrada 800 px, confiança 0,25, NMS 0,70, máximo 100 caixas e CPU com duas threads. Dos 53.920 quadros decodificados, 3.596 foram amostrados a aproximadamente 1 FPS; a cobertura chegou ao último quadro de referência. A correspondência usa IoU ≥ 0,5 e escala de coordenadas 960/1472. O vídeo, os rótulos, o cartão e o peso têm SHA-256 registrados no arquivo local `cv-monitoring-occupancy-evaluation/artifacts/demos-cv/mootrack360-official/full-hour-yolo11l-1fps/evaluation.json`.
+
+![Taxas de acerto e erro na avaliação oficial](graficos/taxas-sucesso-erro.svg)
+
+![Verdadeiros positivos, falsos positivos e falsos negativos na avaliação de uma hora](graficos/avaliacao-oficial-yolo11l.svg)
+
+| Medida | Resultado |
+| --- | ---: |
+| Caixas de referência / previstas | 23.360 / 23.724 |
+| Verdadeiros positivos / falsos positivos / falsos negativos | 21.725 / 1.999 / 1.635 |
+| Precisão / revocação | 91,57% / 93,00% |
+| Retenção de detecção após aquisição | 93,02% |
+| MAE / viés de ocupação | 0,179 / +0,101 animal por quadro amostrado |
+| Tempo de execução | 1.758,08 s para a amostra; não mede vazão da câmera em tempo real |
+
+As oito trilhas rotuladas foram adquiridas. A menor retenção por animal foi 81,69% (ID 0) e a maior, 98,75% (ID 4). Essa retenção usa correspondência de detecção com o ID da referência; **não** mede estabilidade dos IDs produzidos pelo ByteTrack. A precisão mede a sequência oficial amostrada, não operação em uma câmera da fazenda nem acerto de passagens. Comparações com o replay YOLO11n de 30 minutos acima mostram evolução da investigação e dos perfis, mas usam intervalos e cadências diferentes; a diferença numérica não é ganho causal medido em teste pareado.
+
+### Execução de quatro horas sem referência humana
+
+Em MooTrack360 Farm1 Cam1, um processamento a 1 FPS cobriu **14.400 amostras em quatro horas**, com 864.974 detecções e nenhuma amostra vazia. A média foi 60,07 caixas por amostra (mediana 60; mínimo 51; máximo 73). As médias horárias foram 59,50, 58,74, 62,77 e 59,26. O arquivo local `cv-monitoring-occupancy-evaluation/artifacts/validacao-mootrack360-cam1-4h-1fps/extended-analysis-4h.json` registra os agregados. Como não há *ground truth* independente, o gráfico mostra **volume de detecções**, não taxa de sucesso ou erro.
+
+![Média horária de caixas detectadas nas quatro horas](graficos/quatro-horas-deteccoes.svg)
+
+### Backend, regras e segurança
+
+Na branch local `feat/cv-monitoring-queries` do ERP, o recebimento de eventos v2 valida o corpo, exige `Idempotency-Key` igual ao `event_id` e usa token Bearer configurado no servidor. A outbox SQLite do CV preserva o evento para retentativas. A regra de etapa de ordenha inicia entrada ou saída por fazenda e sessão, conta animais ativos no cadastro, registra `wrong_direction` para passagem no sentido oposto e `count_mismatch` ao encerrar com divergência. Os testes locais registrados foram **3 de HTTP no backend** e **10 de webhook/conversão no CV**; a demonstração Godot→CV→API local recebeu três eventos HTTP 201. Esses testes não comprovam implantação remota nem precisão do detector no simulador.
+
+**JWT ainda não foi implementado nesse checkout do backend.** `SecurityConfig` usa `permitAll()` e CORS aberto; os controladores de CV fazem comparação de tokens Bearer estáticos. Isso autentica chamadas específicas do CV quando os segredos estão configurados, mas não fornece identidade de usuário, expiração, papéis ou autorização por fazenda. Para o MVP hospedado, ainda é preciso configurar JWT/RBAC, restringir CORS e testar acesso cruzado entre fazendas, além de publicar migrações e validar o fluxo remoto. Evidência local: `fazenda-digital-erp/backend-java/src/main/java/com/sigg/fazendadigital/infraestructure/SecurityConfig.java` e `cv-monitoring-occupancy-evaluation/docs/ENTREGA_CURTO_PRAZO_CV_BACKEND.md`.

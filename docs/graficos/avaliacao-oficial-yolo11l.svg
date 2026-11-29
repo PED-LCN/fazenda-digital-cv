@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400">
+<rect width="960" height="400" fill="#faf8f2"/>
+<text x="42" y="48" font-family="Arial" font-size="25" font-weight="bold" fill="#17352e">YOLO11l · avaliação oficial MooTrack360</text>
+<text x="42" y="76" font-family="Arial" font-size="15" fill="#405a53">3.596 quadros amostrados · IoU ≥ 0,5 · caixas de bovinos</text>
+<text x="45" y="147" font-family="Arial" font-size="21" fill="#17352e">TP</text>
+<rect x="118" y="123" width="690" height="36" rx="5" fill="#e5e7df"/>
+<rect x="118" y="123" width="690.0" height="36" rx="5" fill="#238b58"/>
+<text x="825" y="148" font-family="Arial" font-size="21" font-weight="bold" fill="#17352e">21,725</text>
+<text x="45" y="225" font-family="Arial" font-size="21" fill="#17352e">FP</text>
+<rect x="118" y="201" width="690" height="36" rx="5" fill="#e5e7df"/>
+<rect x="118" y="201" width="63.5" height="36" rx="5" fill="#df7f32"/>
+<text x="825" y="226" font-family="Arial" font-size="21" font-weight="bold" fill="#17352e">1,999</text>
+<text x="45" y="303" font-family="Arial" font-size="21" fill="#17352e">FN</text>
+<rect x="118" y="279" width="690" height="36" rx="5" fill="#e5e7df"/>
+<rect x="118" y="279" width="51.9" height="36" rx="5" fill="#ba3d45"/>
+<text x="825" y="304" font-family="Arial" font-size="21" font-weight="bold" fill="#17352e">1,635</text>
+<text x="42" y="374" font-family="Arial" font-size="15" fill="#405a53">Precisão 91,57% · Revocação 93,00% · MAE de ocupação 0,179 animal/quadro</text>
+</svg>

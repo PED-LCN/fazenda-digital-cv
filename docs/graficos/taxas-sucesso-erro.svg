@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300">
+<rect width="960" height="300" fill="#faf8f2"/>
+<text x="40" y="42" font-family="Arial" font-size="24" font-weight="bold" fill="#17352e">Taxas de sucesso e erro · avaliação oficial</text>
+<text x="40" y="82" font-family="Arial" font-size="17" fill="#17352e">Precisão: previsões corretas</text>
+<rect x="40" y="100" width="769.2" height="32" fill="#238b58"/>
+<rect x="809.2" y="100" width="70.8" height="32" fill="#ba3d45"/>
+<text x="40" y="158" font-family="Arial" font-size="16" fill="#405a53">Acerto 91.57% · erro 8.43%</text>
+<text x="40" y="182" font-family="Arial" font-size="17" fill="#17352e">Revocação: referências encontradas</text>
+<rect x="40" y="200" width="781.2" height="32" fill="#238b58"/>
+<rect x="821.2" y="200" width="58.8" height="32" fill="#ba3d45"/>
+<text x="40" y="258" font-family="Arial" font-size="16" fill="#405a53">Acerto 93.00% · erro 7.00%</text>
+<text x="40" y="290" font-family="Arial" font-size="14" fill="#405a53">Precisão: erro = falsos positivos entre previsões. Revocação: erro = omissões entre referências.</text>
+</svg>

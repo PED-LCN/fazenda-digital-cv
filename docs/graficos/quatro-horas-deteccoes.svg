@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400">
+<rect width="960" height="400" fill="#faf8f2"/>
+<text x="42" y="48" font-family="Arial" font-size="25" font-weight="bold" fill="#17352e">Quatro horas de detecções · Farm1 Cam1</text>
+<text x="42" y="76" font-family="Arial" font-size="15" fill="#405a53">1 quadro/s · média de caixas por amostra · sem referência humana</text>
+<rect x="100" y="197.0" width="110" height="133.0" fill="#238b58"/>
+<text x="118" y="185.0" font-family="Arial" font-size="21" font-weight="bold" fill="#17352e">59.5</text>
+<text x="116" y="357" font-family="Arial" font-size="18" fill="#17352e">Hora 1</text>
+<rect x="305" y="207.7" width="110" height="122.3" fill="#238b58"/>
+<text x="323" y="195.7" font-family="Arial" font-size="21" font-weight="bold" fill="#17352e">58.7</text>
+<text x="321" y="357" font-family="Arial" font-size="18" fill="#17352e">Hora 2</text>
+<rect x="510" y="151.2" width="110" height="178.8" fill="#238b58"/>
+<text x="528" y="139.2" font-family="Arial" font-size="21" font-weight="bold" fill="#17352e">62.8</text>
+<text x="526" y="357" font-family="Arial" font-size="18" fill="#17352e">Hora 3</text>
+<rect x="715" y="200.4" width="110" height="129.6" fill="#238b58"/>
+<text x="733" y="188.4" font-family="Arial" font-size="21" font-weight="bold" fill="#17352e">59.3</text>
+<text x="731" y="357" font-family="Arial" font-size="18" fill="#17352e">Hora 4</text>
+<path d="M70 330 H915" stroke="#6c8179" stroke-width="2"/>
+<text x="42" y="386" font-family="Arial" font-size="14" fill="#405a53">Escala visual começa em 50; variação de contagem não indica acerto ou erro.</text>
+</svg>
