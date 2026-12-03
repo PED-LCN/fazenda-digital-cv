@@ -131,3 +131,9 @@ checkpoints e métricas por minuto/animal, está em
 
 Para comparar YOLOX, YOLOv8n e RT-DETR nas mesmas janelas e avaliar um perfil
 congelado, consulte [docs/COMPARACAO_DETECTORES.md](docs/COMPARACAO_DETECTORES.md).
+
+Para selecionar a linha e fonte do curral ou ordenha, veja
+[docs/PASSAGENS_ACESSO.md](docs/PASSAGENS_ACESSO.md).
+
+A consulta de entradas e saídas por acesso, fonte e sessão está em
+[docs/TOTAIS_ACESSO.md](docs/TOTAIS_ACESSO.md).

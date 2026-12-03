@@ -14,6 +14,7 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
+from fazenda_cv.access_config import load_access_configs
 from fazenda_cv.areas import annotate_areas, load_areas
 from fazenda_cv.detection import SimulatorCowDetector, YoloXOnnxDetector
 from fazenda_cv.domain import CountLine
@@ -49,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-id", default="corredor-1")
     parser.add_argument("--areas-config", type=Path)
     parser.add_argument("--occupancy-events", type=Path)
+    parser.add_argument("--accesses-config", type=Path)
     parser.add_argument("--start-seconds", type=float, default=0)
     parser.add_argument("--duration-seconds", type=float)
     parser.add_argument("--frame-step", type=int, default=1)
@@ -221,6 +223,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.occupancy_events and not args.areas_config:
         parser.error("occupancy-events exige areas-config")
+    if args.accesses_config:
+        if not args.access_id or args.line is not None:
+            parser.error("accesses-config exige access-id e não permite line")
+        try:
+            access = load_access_configs(args.accesses_config)[args.access_id]
+        except (OSError, ValueError, KeyError) as error:
+            parser.error(f"Configuração de acesso inválida: {error}")
+        args.source_id = access.source_id
+        args.line = (*access.line.start, *access.line.end)
     if args.outbox and not args.access_id and not args.detection_only:
         parser.error("--outbox exige --access-id")
     if (
