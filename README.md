@@ -140,3 +140,9 @@ A consulta de entradas e saídas por acesso, fonte e sessão está em
 
 Para uma cópia H.264 interpolada a 30/60 FPS para apresentação, preservando os
 resultados da análise, veja [docs/APRESENTACAO_30FPS.md](docs/APRESENTACAO_30FPS.md).
+
+O ensaio na gravação local de 60 segundos, com 87 combinações de parâmetros e filtros,
+rótulos visuais provisórios e falsos positivos explicitados, está em
+[docs/BATERIA_60S.md](docs/BATERIA_60S.md). O documento também registra um snapshot
+com rótulos oficiais de mais de seis minutos do Cow Tracking; as metas de
+qualidade permanecem pendentes.
