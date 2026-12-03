@@ -1,6 +1,6 @@
 # Contrato candidato de eventos v2
 
-Este contrato prepara integração futura com outro projeto. O CLI continua emitindo passagem `schema_version: 1`; o envelope v2 ainda não é publicado por webhook. O consumidor deve validar este contrato antes de ativarmos a entrega.
+O CLI mantém a saída de passagem `schema_version: 1` e pode gravar eventos v2 na fila SQLite. O publicador descrito em [WEBHOOK.md](WEBHOOK.md) entrega esses eventos ao receptor do ERP. A integração local foi verificada; disponibilidade e configuração no ambiente implantado exigem confirmação separada.
 
 Exemplo de passagem em gravação:
 
@@ -21,4 +21,4 @@ Exemplo de passagem em gravação:
 
 Tipos: `passage` usa `access_id`; `occupancy`, `crowding`, `immobility`, `boundary_exit` e `outside_area` usam `area_id`. Todos carregam `source_id`, `session_id`, `event_id`, `occurred_at`, `time_basis` e `data`. Em replay, `video_offset_ms` é obrigatório e `occurred_at` indica o processamento, não a data original da gravação. Em fonte ao vivo, o deslocamento pode faltar. `track_id` identifica apenas uma trilha naquela fonte e sessão; não é identidade do bovino. Retentativas preservam `event_id`, e o consumidor deduplica por esse campo.
 
-Antes da integração, o outro projeto deve revisar formato, autenticação, semântica de horários, retenção, retentativas e tratamento de versões desconhecidas. A issue #8 cuidará da entrega por webhook.
+O ERP recebe eventos na rota `/api/v1/cv/events`, autentica por bearer token e deduplica por `event_id`. Consulte [WEBHOOK.md](WEBHOOK.md) para entrega e retentativas. O teste local não confirma implantação nem aceite operacional em campo.
