@@ -137,3 +137,6 @@ Para selecionar a linha e fonte do curral ou ordenha, veja
 
 A consulta de entradas e saídas por acesso, fonte e sessão está em
 [docs/TOTAIS_ACESSO.md](docs/TOTAIS_ACESSO.md).
+
+Para uma cópia H.264 interpolada a 30/60 FPS para apresentação, preservando os
+resultados da análise, veja [docs/APRESENTACAO_30FPS.md](docs/APRESENTACAO_30FPS.md).
