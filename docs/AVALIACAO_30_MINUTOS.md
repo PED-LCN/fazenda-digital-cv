@@ -14,10 +14,10 @@ Video1, de cinco minutos, é exclusivamente desenvolvimento: cinco quadros no in
 
 ```bash
 PYTHONPATH=src .venv/bin/python -u scripts/run_long_cattle_job.py \
-  --archive ../cv-monitoring/datasets/cow_tracking/downloads/tracking.tar.gz \
-  --data ../cv-monitoring/datasets/cow_tracking/extracted \
-  --models ../cv-monitoring/models \
-  --output ../cv-monitoring/artifacts/long44
+  --archive ./datasets/cow_tracking/downloads/tracking.tar.gz \
+  --data ./datasets/cow_tracking/extracted \
+  --models ./models \
+  --output ./artifacts/long44
 ```
 
 Ajuste os caminhos ao checkout com os dados. O download usa blocos HTTP de 16 MiB, verifica `Content-Range`, retoma bytes já recebidos e respeita espera de retentativa. O MD5 do pacote completo é obrigatório antes do relatório final do trabalho. A extração lê o arquivo em crescimento, só aceita arquivos regulares sob `tracking_new/video1`, `video3` e `video4`, e usa `.part` até concluir cada vídeo. Assim, a análise pode começar antes de baixar todo o pacote; resultados ficam provisórios até a verificação de integridade.
@@ -42,8 +42,8 @@ A pasta `artifacts/long44` contém:
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/long_evaluation_status.py \
-  ../cv-monitoring/artifacts/long44 \
-  --archive ../cv-monitoring/datasets/cow_tracking/downloads/tracking.tar.gz
+  ./artifacts/long44 \
+  --archive ./datasets/cow_tracking/downloads/tracking.tar.gz
 ```
 
 O comando de status é somente leitura. O trabalho pode levar horas de download e inferência nesta CPU. Duração de 30 minutos de gravação não significa processar em 30 minutos reais nem conseguir 30 FPS ao vivo.

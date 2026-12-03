@@ -2,7 +2,7 @@
 
 O CLI aceita `--cpu-threads` (padrão 4), controlando threads internas do ONNX Runtime e usando uma thread entre operadores. Isso limita o paralelismo sem alterar detecções. No primeiro quadro anotado, Tiny com recortes 512/64 demorou 6,661 s com uma thread, 3,551 s com duas e 2,020 s com quatro. Medidas únicas, sujeitas à carga/temperatura; não equivalem a benchmark de hardware.
 
-Foi baixado o YOLOX-S ONNX oficial, entrada 640 e classe COCO 19, de https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx. SHA-256 `c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063`. O repositório YOLOX usa Apache-2.0; licença específica dos pesos não foi confirmada. Os pesos permanecem locais, não redistribuídos. Use `--model ../cv-monitoring/models/yolox_s.onnx --input-size 640 --cpu-threads 4`.
+Foi baixado o YOLOX-S ONNX oficial, entrada 640 e classe COCO 19, de https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx. SHA-256 `c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063`. O repositório YOLOX usa Apache-2.0; licença específica dos pesos não foi confirmada. Os pesos permanecem locais, não redistribuídos. Use `--model ./models/yolox_s.onnx --input-size 640 --cpu-threads 4`.
 
 Com limiar 0,20, recortes S de 736/96, IoU 0,5 e escala MOT 2, nos quadros 1, 51 e 101 do MooTrack360:
 
