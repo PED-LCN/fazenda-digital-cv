@@ -98,6 +98,17 @@ def test_cli_emits_same_alert_to_jsonl_and_outbox(tmp_path):
         )
     )
     events = tmp_path / "alerts.jsonl"
+    accesses = tmp_path / "accesses.json"
+    accesses.write_text(
+        json.dumps(
+            {
+                "accesses": [
+                    {"access_id": "curral", "source_id": "cam", "line": [0.5, 1, 0.5, 0]},
+                    {"access_id": "ordenha", "source_id": "other", "line": [0.5, 1, 0.5, 0]},
+                ]
+            }
+        )
+    )
     outbox = tmp_path / "queue.db"
     assert (
         main(
@@ -105,8 +116,10 @@ def test_cli_emits_same_alert_to_jsonl_and_outbox(tmp_path):
                 "--source",
                 str(video),
                 "--simulator",
-                "--source-id",
-                "cam",
+                "--accesses-config",
+                str(accesses),
+                "--access-id",
+                "curral",
                 "--detection-only",
                 "--areas-config",
                 str(areas),
