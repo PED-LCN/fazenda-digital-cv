@@ -16,6 +16,7 @@ import numpy as np
 
 from fazenda_cv.access_config import load_access_configs
 from fazenda_cv.areas import annotate_areas, load_areas
+from fazenda_cv.crowding import CrowdingMonitor, load_crowding_rules
 from fazenda_cv.detection import SimulatorCowDetector, YoloXOnnxDetector
 from fazenda_cv.domain import CountLine
 from fazenda_cv.integration_events import passage_to_integration_event
@@ -51,6 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--areas-config", type=Path)
     parser.add_argument("--occupancy-events", type=Path)
     parser.add_argument("--accesses-config", type=Path)
+    parser.add_argument("--crowding-config", type=Path)
+    parser.add_argument("--alert-events", type=Path)
     parser.add_argument("--start-seconds", type=float, default=0)
     parser.add_argument("--duration-seconds", type=float)
     parser.add_argument("--frame-step", type=int, default=1)
@@ -232,6 +235,20 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"Configuração de acesso inválida: {error}")
         args.source_id = access.source_id
         args.line = (*access.line.start, *access.line.end)
+    if args.alert_events:
+        if not args.crowding_config:
+            parser.error("--alert-events exige --crowding-config")
+        other_outputs = (
+            args.events,
+            args.occupancy_events,
+            args.outbox,
+            args.annotated,
+            args.run_report,
+        )
+        if any(path and path.resolve() == args.alert_events.resolve() for path in other_outputs):
+            parser.error("--alert-events exige um caminho exclusivo")
+    if args.crowding_config and (not args.areas_config or not (args.alert_events or args.outbox)):
+        parser.error("--crowding-config exige --areas-config e --alert-events ou --outbox")
     if args.outbox and not args.access_id and not args.detection_only:
         parser.error("--outbox exige --access-id")
     if (
@@ -307,6 +324,14 @@ def main(argv: list[str] | None = None) -> int:
             area = load_areas(args.areas_config)[args.source_id]
         except (OSError, ValueError, KeyError) as error:
             parser.error(f"Áreas inválidas: {error}")
+    crowding = None
+    if args.crowding_config and area is not None:
+        try:
+            crowding = CrowdingMonitor(
+                area.source_id, load_crowding_rules(args.crowding_config, area)
+            )
+        except (ValueError, OSError) as error:
+            parser.error(f"Regras de aglomeração inválidas: {error}")
     pipeline = CvPipeline(detector, args.source_id, line, count_passages=not args.detection_only)
     report = RunReport(args.source_id, detector.model_version)
     outbox = EventOutbox(args.outbox) if args.outbox else None
@@ -316,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     preview: subprocess.Popen[bytes] | None = None
     event_file = None
     occupancy_file = None
+    alert_file = None
     frame_stream = None
     frames = 0
     started = time.monotonic()
@@ -323,6 +349,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.occupancy_events:
             args.occupancy_events.parent.mkdir(parents=True, exist_ok=True)
             occupancy_file = args.occupancy_events.open("w", encoding="utf-8")
+        if args.alert_events:
+            args.alert_events.parent.mkdir(parents=True, exist_ok=True)
+            alert_file = args.alert_events.open("w", encoding="utf-8")
         source: FrameSource
         if args.godot:
             game = launch_godot(args.godot)
@@ -387,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
                 video_offset_ms=sample.video_offset_ms,
                 time_basis=sample.time_basis,
             )
-            if area and (occupancy_file or outbox):
+            if area and (occupancy_file or outbox or crowding):
                 occupancy = measure_occupancy(
                     result.detections,
                     area,
@@ -404,6 +433,14 @@ def main(argv: list[str] | None = None) -> int:
                         occupancy_file.flush()
                     if outbox:
                         outbox.enqueue(payload_v2)
+                    alert = crowding.update(measurement) if crowding else None
+                    if alert:
+                        alert_payload = alert.to_dict()
+                        if alert_file:
+                            alert_file.write(json.dumps(alert_payload) + "\n")
+                            alert_file.flush()
+                        if outbox:
+                            outbox.enqueue(alert_payload)
             report.record_frame(len(result.detections), len(result.events))
             frames += 1
             for event in result.events:
@@ -418,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
                     event_file.write(payload + "\n")
                     event_file.flush()
             if args.annotated or args.preview:
-                image = pipeline.annotate(frame, result)
+                image = pipeline.annotate(frame, result, area=area)
                 if area:
                     image = annotate_areas(image, area)
                 height, width = image.shape[:2]
@@ -469,6 +506,8 @@ def main(argv: list[str] | None = None) -> int:
                 preview.kill()
         if occupancy_file:
             occupancy_file.close()
+        if alert_file:
+            alert_file.close()
         if event_file:
             event_file.close()
         if game:

@@ -145,8 +145,8 @@ def annotate_areas(frame: np.ndarray, area: MonitoringArea) -> np.ndarray:
     image = frame.copy()
     height, width = image.shape[:2]
     for name, polygon, color in [
-        ("curral", area.authorized_area, (0, 220, 255)),
-        *((region_id, polygon, (255, 200, 0)) for region_id, polygon in area.regions.items()),
+        ("curral", area.authorized_area, (220, 120, 230) if area.regions else (0, 220, 255)),
+        *((region_id, polygon, (0, 220, 255)) for region_id, polygon in area.regions.items()),
     ]:
         points = np.array(
             [(round(x * (width - 1)), round(y * (height - 1))) for x, y in polygon.vertices],

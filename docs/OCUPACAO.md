@@ -25,3 +25,42 @@ Testes cobrem borda, interior/exterior, regiões sobrepostas, zero detecções e
 ## Ensaio real executado
 
 Em MooTrack360 `annotated_prefix.mp4`, quadros 1–5, recortes 512/64 e limiar 0,35, a região de teste cobriu o quadro inteiro. Foram emitidos cinco eventos count=1, com offsets 0, 67, 133, 200 e 267 ms, e cinco registros na fila. O GT MOT correspondente contém três caixas por quadro: erro absoluto 2 em cada quadro, média 2 e subcontagem total 10 nas cinco observações. A referência temporal e a comparação foram verificadas por frame, conforme protocolo de escala da avaliação de detector. Esse trecho já foi usado no ajuste; o ensaio comprova emissão real e evidencia subcontagem, sem ser avaliação independente. Artefatos locais: `../cv-monitoring/artifacts/ocupacao-v2.jsonl` e `ocupacao.sqlite3`. Não equivale a cinco bovinos distintos: são cinco observações temporais.
+
+## Métricas por região em um vídeo reservado
+
+Depois da avaliação contínua, compare as detecções com os rótulos do mesmo
+vídeo. Use um JSON de regiões revisado para o enquadramento dessa câmera.
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/evaluate_region_occupancy.py \
+  --database artifacts/avaliacao/video3.sqlite3 \
+  --video datasets/cow_tracking/extracted/tracking_new/video3/video3.mp4 \
+  --areas configs/areas-revisadas.json --source-id video3 \
+  --output artifacts/avaliacao/video3-ocupacao.json
+```
+
+O MAE é a média do erro absoluto por quadro. O viés é a média de
+`contagem estimada − contagem de referência`. Ambas usam o centro da caixa
+e incluem pontos na borda de cada polígono.
+
+### Conferência de uma caixa por bovino
+
+O avaliador registra em `box_metrics` o número de correspondências (TP),
+caixas previstas sem par (FP) e caixas de referência sem par (FN) por região.
+Usa o pareamento do benchmark em ordem de confiança, com uma referência por
+previsão e IoU ≥ 0,5. A precisão e a revocação ficam nulas quando o
+denominador é zero. `exact_with_box_errors` conta quadros em que a ocupação
+coincide com a referência e ainda assim há FP e FN. Uma caixa que envolve dois
+bovinos pode receber crédito por, no máximo, um deles.
+
+Para revisar um caso, visualize o quadro original e a ampliação da região no
+mesmo instante. Identifique o polígono pelo nome, cada detecção interna em
+verde e cada externa em azul. O CLI desenha as regiões em amarelo e, com
+regiões configuradas, a área autorizada em lilás e a linha de passagem em laranja.
+O total verde da legenda conta uma vez cada detecção presente em pelo menos
+uma região. Cada região mantém sua medição independente. Marque o centro que determina a inclusão. Nas
+prévias com numeração por quadro, o número identifica a caixa apenas naquele
+instante. Na gravação com rótulos individuais, compare os pares e inspecione
+exemplos de omissão, duplicata, oclusão e erro junto à borda. Uma contagem
+humana sem coordenadas serve de referência para ocupação. O cálculo de IoU
+requer caixas individuais de referência.

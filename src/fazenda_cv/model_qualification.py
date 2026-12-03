@@ -94,18 +94,21 @@ def _iou(box: tuple[float, float, float, float], detection: Detection) -> float:
     return intersection / union if union > 0 else 0.0
 
 
-def score_frame(
+def match_boxes(
     detections: list[Detection],
     labelled_boxes: list[tuple[float, float, float, float]],
     *,
     iou_threshold: float = 0.5,
-) -> DetectionScore:
-    """Match each prediction to at most one labelled bovine box."""
+) -> list[tuple[int, int, float]]:
+    """Return prediction index, label index and IoU for each one-to-one match."""
     if not 0 < iou_threshold <= 1:
         raise ValueError("iou_threshold deve estar em (0, 1]")
     matched: set[int] = set()
-    true_positive = 0
-    for detection in sorted(detections, key=lambda item: item.confidence, reverse=True):
+    pairs = []
+    for detection_index in sorted(
+        range(len(detections)), key=lambda i: detections[i].confidence, reverse=True
+    ):
+        detection = detections[detection_index]
         candidates = [
             (_iou(box, detection), index)
             for index, box in enumerate(labelled_boxes)
@@ -116,7 +119,17 @@ def score_frame(
         overlap, index = max(candidates)
         if overlap >= iou_threshold:
             matched.add(index)
-            true_positive += 1
+            pairs.append((detection_index, index, overlap))
+    return pairs
+
+
+def score_frame(
+    detections: list[Detection],
+    labelled_boxes: list[tuple[float, float, float, float]],
+    *,
+    iou_threshold: float = 0.5,
+) -> DetectionScore:
+    true_positive = len(match_boxes(detections, labelled_boxes, iou_threshold=iou_threshold))
     return DetectionScore(
         true_positive, len(detections) - true_positive, len(labelled_boxes) - true_positive
     )

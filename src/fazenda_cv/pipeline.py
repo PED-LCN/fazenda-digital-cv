@@ -7,9 +7,11 @@ from math import hypot
 import cv2
 import numpy as np
 
+from fazenda_cv.areas import MonitoringArea
 from fazenda_cv.counter import PassageCounter
 from fazenda_cv.detection import Detector
 from fazenda_cv.domain import CountLine, Detection, PassageEvent, Track
+from fazenda_cv.occupancy import indices_by_region
 from fazenda_cv.tracking import CentroidTracker
 
 
@@ -68,25 +70,35 @@ class CvPipeline:
             detections, tracks, events, self.counter.in_count, self.counter.out_count
         )
 
-    def annotate(self, frame: np.ndarray, result: FrameResult) -> np.ndarray:
+    def annotate(
+        self, frame: np.ndarray, result: FrameResult, *, area: MonitoringArea | None = None
+    ) -> np.ndarray:
         image = frame.copy()
         height, width = image.shape[:2]
         start = (int(self.line.start[0] * width), int(self.line.start[1] * height))
         end = (int(self.line.end[0] * width), int(self.line.end[1] * height))
         if self.count_passages:
-            cv2.line(image, start, end, (0, 220, 255), 2)
+            line_color = (25, 120, 255) if area and area.regions else (0, 220, 255)
+            cv2.line(image, start, end, line_color, 2)
             dx, dy = end[0] - start[0], end[1] - start[1]
             length = hypot(dx, dy)
             midpoint = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
             if length:
                 tip = (round(midpoint[0] - 22 * dy / length), round(midpoint[1] + 22 * dx / length))
-                cv2.arrowedLine(image, midpoint, tip, (0, 220, 255), 2)
-        for detection in result.detections:
+                cv2.arrowedLine(image, midpoint, tip, line_color, 2)
+        included = None
+        if area and area.regions:
+            regions = indices_by_region(
+                (d.center for d in result.detections), area, (width, height)
+            )
+            included = {index for indices in regions.values() for index in indices}
+        for index, detection in enumerate(result.detections):
+            color = (0, 240, 0) if included is None or index in included else (255, 180, 65)
             cv2.rectangle(
                 image,
                 (int(detection.x1), int(detection.y1)),
                 (int(detection.x2), int(detection.y2)),
-                (0, 240, 0),
+                color,
                 2,
             )
         for track in result.tracks:
@@ -116,4 +128,9 @@ class CvPipeline:
             (255, 255, 255),
             2,
         )
+        if included is not None:
+            outside = len(result.detections) - len(included)
+            legend = f"Verde: em regiao {len(included)}   Azul: fora {outside}"
+            cv2.putText(image, legend, (8, height - 8), 0, 0.48, (0, 0, 0), 3, cv2.LINE_AA)
+            cv2.putText(image, legend, (8, height - 8), 0, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
         return image
