@@ -227,26 +227,43 @@ def main(argv: list[str] | None = None) -> int:
     if args.occupancy_events and not args.areas_config:
         parser.error("occupancy-events exige areas-config")
     if args.accesses_config:
-        if not args.access_id or args.line is not None:
-            parser.error("accesses-config exige access-id e não permite line")
+        if not args.access_id or args.line is not None or args.draw_line:
+            parser.error("accesses-config exige access-id e não permite line ou draw-line")
         try:
             access = load_access_configs(args.accesses_config)[args.access_id]
         except (OSError, ValueError, KeyError) as error:
             parser.error(f"Configuração de acesso inválida: {error}")
         args.source_id = access.source_id
         args.line = (*access.line.start, *access.line.end)
+    outputs = (
+        args.events,
+        args.occupancy_events,
+        args.alert_events,
+        args.outbox,
+        args.annotated,
+        args.run_report,
+    )
+    output_paths = [path.resolve() for path in outputs if path is not None]
+    if len(output_paths) != len(set(output_paths)):
+        parser.error("Cada saída exige um caminho exclusivo")
+    inputs = (
+        args.source,
+        args.model,
+        args.model_card,
+        args.areas_config,
+        args.accesses_config,
+        args.crowding_config,
+    )
+    input_paths = {
+        Path(path).resolve()
+        for path in inputs
+        if path and not str(path).lower().startswith(("rtsp://", "rtsps://"))
+    }
+    if input_paths.intersection(output_paths):
+        parser.error("Saída não pode sobrescrever uma entrada")
     if args.alert_events:
         if not args.crowding_config:
             parser.error("--alert-events exige --crowding-config")
-        other_outputs = (
-            args.events,
-            args.occupancy_events,
-            args.outbox,
-            args.annotated,
-            args.run_report,
-        )
-        if any(path and path.resolve() == args.alert_events.resolve() for path in other_outputs):
-            parser.error("--alert-events exige um caminho exclusivo")
     if args.crowding_config and (not args.areas_config or not (args.alert_events or args.outbox)):
         parser.error("--crowding-config exige --areas-config e --alert-events ou --outbox")
     if args.outbox and not args.access_id and not args.detection_only:

@@ -74,3 +74,39 @@ def test_outbox_requires_access_id(capsys):
     with pytest.raises(SystemExit):
         main(["--source", "video.avi", "--simulator", "--outbox", "queue.sqlite3"])
     assert "access-id" in capsys.readouterr().err
+
+
+def test_cli_rejects_output_collisions_before_opening_files(tmp_path):
+    import pytest
+
+    from fazenda_cv.__main__ import main
+
+    video = tmp_path / "video.avi"
+    video.write_bytes(b"original")
+    for extra in (
+        ["--events", str(video)],
+        ["--events", str(tmp_path / "shared"), "--run-report", str(tmp_path / "shared")],
+    ):
+        with pytest.raises(SystemExit):
+            main(["--source", str(video), "--simulator", *extra])
+    assert video.read_bytes() == b"original"
+
+
+def test_access_configuration_cannot_be_overridden_by_drawing():
+    import pytest
+
+    from fazenda_cv.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--source",
+                "video.avi",
+                "--simulator",
+                "--accesses-config",
+                "access.json",
+                "--access-id",
+                "curral",
+                "--draw-line",
+            ]
+        )
