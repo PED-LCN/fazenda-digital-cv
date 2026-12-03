@@ -7,15 +7,23 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from math import isfinite
 from pathlib import Path
+from uuid import uuid4
 
 import cv2
 import numpy as np
 
+from fazenda_cv.access_config import load_access_configs
 from fazenda_cv.areas import annotate_areas, load_areas
+from fazenda_cv.crowding import CrowdingMonitor, load_crowding_rules
 from fazenda_cv.detection import SimulatorCowDetector, YoloXOnnxDetector
 from fazenda_cv.domain import CountLine
+from fazenda_cv.integration_events import passage_to_integration_event
+from fazenda_cv.model_qualification import load_model_card
+from fazenda_cv.occupancy import measure_occupancy
 from fazenda_cv.pipeline import CvPipeline
+from fazenda_cv.run_report import RunReport
 from fazenda_cv.sources import (
     FrameSource,
     OpenCVSource,
@@ -23,6 +31,8 @@ from fazenda_cv.sources import (
     find_x11_window,
     launch_godot,
 )
+from fazenda_cv.tiled_detection import TiledDetector
+from fazenda_cv.webhook import EventOutbox
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,9 +47,20 @@ def build_parser() -> argparse.ArgumentParser:
     detector = parser.add_mutually_exclusive_group(required=True)
     detector.add_argument("--simulator", action="store_true", help="Detecta vacas cinzas do Godot")
     detector.add_argument("--model", help="Modelo bovino YOLOX em ONNX para vídeo real")
+    detector.add_argument("--model-card", type=Path, help="Cartão TOML verificado do modelo YOLOX")
     parser.add_argument("--source-id", default="corredor-1")
+    parser.add_argument("--areas-config", type=Path)
+    parser.add_argument("--occupancy-events", type=Path)
+    parser.add_argument("--accesses-config", type=Path)
+    parser.add_argument("--crowding-config", type=Path)
+    parser.add_argument("--alert-events", type=Path)
+    parser.add_argument("--start-seconds", type=float, default=0)
+    parser.add_argument("--duration-seconds", type=float)
+    parser.add_argument("--frame-step", type=int, default=1)
+    parser.add_argument("--outbox", type=Path, help="Fila persistente de eventos v2")
+    parser.add_argument("--access-id", help="Acesso atribuído à linha de passagem")
     parser.add_argument(
-        "--areas-config", type=Path, help="Polígonos de monitoramento para a fonte selecionada"
+        "--detection-only", action="store_true", help="Detecta e anota sem emitir passagens"
     )
     parser.add_argument(
         "--line",
@@ -58,6 +79,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--class-id", type=int, default=19, help="Classe bovino no modelo ONNX")
     parser.add_argument("--input-size", type=int, default=416)
+    parser.add_argument("--cpu-threads", type=int, default=4)
+    parser.add_argument(
+        "--confidence-threshold",
+        type=float,
+        default=0.35,
+        help="Confiança mínima da detecção ONNX (padrão: 0.35)",
+    )
+    parser.add_argument(
+        "--tile-size", type=int, default=0, help="Lado dos recortes em pixels; 0 desativa"
+    )
+    parser.add_argument(
+        "--tile-overlap", type=int, default=0, help="Sobreposição entre recortes em pixels"
+    )
     parser.add_argument(
         "--fps", type=int, default=30, help="FPS solicitado na captura de janela (padrão: 30)"
     )
@@ -74,6 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reduz arquivos/câmera para esta largura; 0 mantém a resolução original",
     )
     parser.add_argument("--events", type=Path, help="Grava eventos JSONL, além de emitir no stdout")
+    parser.add_argument("--run-report", type=Path, help="Resumo operacional JSON da execução")
     parser.add_argument(
         "--annotated", type=Path, help="Grava vídeo local com linha, caixas e contagens"
     )
@@ -182,48 +217,158 @@ def _gui_available() -> bool:
 
 def _output_fps(source: FrameSource, fallback_fps: int) -> float:
     if isinstance(source, OpenCVSource) and source.fps is not None:
-        return source.fps
+        return source.fps / source.frame_step
     return fallback_fps
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.occupancy_events and not args.areas_config:
+        parser.error("occupancy-events exige areas-config")
+    if args.accesses_config:
+        if not args.access_id or args.line is not None or args.draw_line:
+            parser.error("accesses-config exige access-id e não permite line ou draw-line")
+        try:
+            access = load_access_configs(args.accesses_config)[args.access_id]
+        except (OSError, ValueError, KeyError) as error:
+            parser.error(f"Configuração de acesso inválida: {error}")
+        args.source_id = access.source_id
+        args.line = (*access.line.start, *access.line.end)
+    outputs = (
+        args.events,
+        args.occupancy_events,
+        args.alert_events,
+        args.outbox,
+        args.annotated,
+        args.run_report,
+    )
+    output_paths = [path.resolve() for path in outputs if path is not None]
+    if len(output_paths) != len(set(output_paths)):
+        parser.error("Cada saída exige um caminho exclusivo")
+    inputs = (
+        args.source,
+        args.model,
+        args.model_card,
+        args.areas_config,
+        args.accesses_config,
+        args.crowding_config,
+    )
+    input_paths = {
+        Path(path).resolve()
+        for path in inputs
+        if path and not str(path).lower().startswith(("rtsp://", "rtsps://"))
+    }
+    if input_paths.intersection(output_paths):
+        parser.error("Saída não pode sobrescrever uma entrada")
+    if args.alert_events:
+        if not args.crowding_config:
+            parser.error("--alert-events exige --crowding-config")
+    if args.crowding_config and (not args.areas_config or not (args.alert_events or args.outbox)):
+        parser.error("--crowding-config exige --areas-config e --alert-events ou --outbox")
+    if args.outbox and not args.access_id and not args.detection_only:
+        parser.error("--outbox exige --access-id")
+    if (
+        not isfinite(args.start_seconds)
+        or args.start_seconds < 0
+        or args.frame_step < 1
+        or (
+            args.duration_seconds is not None
+            and (not isfinite(args.duration_seconds) or args.duration_seconds <= 0)
+        )
+    ):
+        parser.error("Trecho ou intervalo de quadros inválido")
+    if (args.start_seconds or args.duration_seconds is not None or args.frame_step != 1) and (
+        not args.source or args.source.lower().startswith(("rtsp://", "rtsps://"))
+    ):
+        parser.error("Seleção de trecho exige arquivo de vídeo")
     if args.draw_line and not _gui_available():
         parser.error("--draw-line requer OpenCV com GUI; instale opencv-python")
+    if args.draw_line and args.detection_only:
+        parser.error("--draw-line não se aplica ao modo --detection-only")
+    if args.cpu_threads < 1:
+        parser.error("cpu-threads deve ser positivo")
     if args.fps < 1 or args.width < 16 or args.height < 16 or args.max_width < 0:
         parser.error("fps, largura e altura devem ser positivos")
     if args.max_frames < 0:
         parser.error("max-frames não pode ser negativo")
+    if not 0 < args.confidence_threshold <= 1:
+        parser.error("confidence-threshold deve estar entre 0 (exclusivo) e 1")
+    if args.simulator and args.confidence_threshold != 0.35:
+        parser.error("--confidence-threshold exige um modelo ONNX")
+    if (
+        args.tile_size < 0
+        or args.tile_overlap < 0
+        or (args.tile_size == 0 and args.tile_overlap)
+        or (args.tile_size and args.tile_overlap >= args.tile_size)
+    ):
+        parser.error("tile-size deve ser positivo e tile-overlap menor que tile-size")
+    if args.tile_size and args.simulator:
+        parser.error("--tile-size exige um modelo ONNX")
+    if args.tile_size and args.max_width:
+        parser.error("Use --max-width 0 com --tile-size para preservar a resolução")
     if args.simulator and args.source and args.source.lower().startswith(("rtsp://", "rtsps://")):
         parser.error("Use um modelo ONNX para câmera real; --simulator exige cena fixa Godot")
     if args.model and not Path(args.model).is_file():
         parser.error("O modelo ONNX informado não existe")
-    area = None
-    if args.areas_config:
+    if args.model_card:
         try:
-            area = load_areas(args.areas_config)[args.source_id]
-        except KeyError:
-            parser.error(f"Fonte {args.source_id!r} ausente em --areas-config")
-        except (OSError, ValueError, json.JSONDecodeError) as error:
-            parser.error(f"Configuração de áreas inválida: {error}")
+            card = load_model_card(args.model_card)
+        except (OSError, ValueError) as error:
+            parser.error(f"Model card inválido: {error}")
+        args.model = str(card.path)
+        args.input_size = card.input_size
+        args.class_id = card.cattle_class_id
 
     coordinates = args.line or ((0.34, 0.32, 0.34, 0.13) if args.simulator else (0.5, 1, 0.5, 0))
     line = CountLine((coordinates[0], coordinates[1]), (coordinates[2], coordinates[3]))
     detector = (
         SimulatorCowDetector(tuple(args.roi))
         if args.simulator
-        else YoloXOnnxDetector(args.model, args.input_size, args.class_id)
+        else YoloXOnnxDetector(
+            args.model,
+            args.input_size,
+            args.class_id,
+            confidence_threshold=args.confidence_threshold,
+            cpu_threads=args.cpu_threads,
+        )
     )
-    pipeline = CvPipeline(detector, args.source_id, line)
+    if args.tile_size:
+        detector = TiledDetector(detector, args.tile_size, args.tile_overlap)
+    area = None
+    if args.areas_config:
+        try:
+            area = load_areas(args.areas_config)[args.source_id]
+        except (OSError, ValueError, KeyError) as error:
+            parser.error(f"Áreas inválidas: {error}")
+    crowding = None
+    if args.crowding_config and area is not None:
+        try:
+            crowding = CrowdingMonitor(
+                area.source_id, load_crowding_rules(args.crowding_config, area)
+            )
+        except (ValueError, OSError) as error:
+            parser.error(f"Regras de aglomeração inválidas: {error}")
+    pipeline = CvPipeline(detector, args.source_id, line, count_passages=not args.detection_only)
+    report = RunReport(args.source_id, detector.model_version)
+    outbox = EventOutbox(args.outbox) if args.outbox else None
+    live_session = str(uuid4())
     game: subprocess.Popen[bytes] | None = None
     writer: cv2.VideoWriter | None = None
     preview: subprocess.Popen[bytes] | None = None
     event_file = None
+    occupancy_file = None
+    alert_file = None
     frame_stream = None
     frames = 0
     started = time.monotonic()
     try:
+        if args.occupancy_events:
+            args.occupancy_events.parent.mkdir(parents=True, exist_ok=True)
+            occupancy_file = args.occupancy_events.open("w", encoding="utf-8")
+        if args.alert_events:
+            args.alert_events.parent.mkdir(parents=True, exist_ok=True)
+            alert_file = args.alert_events.open("w", encoding="utf-8")
         source: FrameSource
         if args.godot:
             game = launch_godot(args.godot)
@@ -235,7 +380,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.window_id:
             source = X11WindowSource(args.window_id, args.width, args.height, args.fps)
         else:
-            source = OpenCVSource(args.source)
+            source = OpenCVSource(
+                args.source,
+                start_seconds=args.start_seconds,
+                duration_seconds=args.duration_seconds,
+                frame_step=args.frame_step,
+            )
         if args.events:
             args.events.parent.mkdir(parents=True, exist_ok=True)
             event_file = args.events.open("a", encoding="utf-8")
@@ -266,7 +416,9 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 cv2.destroyWindow("Fazenda CV - aguardando calibracao")
                 line, frame = _draw_line(frame, frame_stream)
-                pipeline = CvPipeline(detector, args.source_id, line)
+                pipeline = CvPipeline(
+                    detector, args.source_id, line, count_passages=not args.detection_only
+                )
                 started = time.monotonic()
                 print(
                     f"Linha escolhida: --line {line.start[0]:.4f} {line.start[1]:.4f} "
@@ -281,16 +433,47 @@ def main(argv: list[str] | None = None) -> int:
                 video_offset_ms=sample.video_offset_ms,
                 time_basis=sample.time_basis,
             )
+            if area and (occupancy_file or outbox or crowding):
+                occupancy = measure_occupancy(
+                    result.detections,
+                    area,
+                    (frame.shape[1], frame.shape[0]),
+                    session_id=sample.session_id or live_session,
+                    occurred_at=sample.occurred_at,
+                    time_basis=sample.time_basis,
+                    video_offset_ms=sample.video_offset_ms,
+                )
+                for measurement in occupancy:
+                    payload_v2 = measurement.to_dict()
+                    if occupancy_file:
+                        occupancy_file.write(json.dumps(payload_v2) + "\n")
+                        occupancy_file.flush()
+                    if outbox:
+                        outbox.enqueue(payload_v2)
+                    alert = crowding.update(measurement) if crowding else None
+                    if alert:
+                        alert_payload = alert.to_dict()
+                        if alert_file:
+                            alert_file.write(json.dumps(alert_payload) + "\n")
+                            alert_file.flush()
+                        if outbox:
+                            outbox.enqueue(alert_payload)
+            report.record_frame(len(result.detections), len(result.events))
             frames += 1
             for event in result.events:
+                if outbox:
+                    wrapped = passage_to_integration_event(
+                        event, access_id=args.access_id, session_id=live_session
+                    )
+                    outbox.enqueue(wrapped.to_dict())
                 payload = json.dumps(event.to_dict(), ensure_ascii=False, separators=(",", ":"))
                 print(payload, flush=True)
                 if event_file:
                     event_file.write(payload + "\n")
                     event_file.flush()
             if args.annotated or args.preview:
-                image = pipeline.annotate(frame, result)
-                if area is not None:
+                image = pipeline.annotate(frame, result, area=area)
+                if area:
                     image = annotate_areas(image, area)
                 height, width = image.shape[:2]
                 output_fps = _output_fps(source, args.fps)
@@ -338,6 +521,10 @@ def main(argv: list[str] | None = None) -> int:
                 preview.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 preview.kill()
+        if occupancy_file:
+            occupancy_file.close()
+        if alert_file:
+            alert_file.close()
         if event_file:
             event_file.close()
         if game:
@@ -351,6 +538,21 @@ def main(argv: list[str] | None = None) -> int:
         f"{pipeline.counter.out_count} saídas.",
         file=sys.stderr,
     )
+    if args.run_report:
+        report.save(
+            args.run_report,
+            max(time.monotonic() - started, 0.001),
+            configuration={
+                "start_seconds": args.start_seconds,
+                "duration_seconds": args.duration_seconds,
+                "frame_step": args.frame_step,
+                "confidence_threshold": args.confidence_threshold,
+                "cpu_threads": args.cpu_threads,
+                "tile_size": args.tile_size,
+                "tile_overlap": args.tile_overlap,
+                "detection_only": args.detection_only,
+            },
+        )
     return 0
 
 

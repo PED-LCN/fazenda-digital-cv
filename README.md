@@ -1,6 +1,6 @@
 # Fazenda Digital — ferramenta local de visão computacional
 
-Este módulo recebe quadros de uma janela Godot, arquivo de vídeo ou câmera RTSP, detecta objetos, acompanha trajetórias e emite **somente eventos de passagem**. Ele não inicia servidor nem oferece página web. Outro sistema pode consumir os eventos JSON do `stdout`, ler um arquivo JSONL ou chamar `CvPipeline.process()` em Python.
+Este módulo recebe quadros de uma janela Godot, arquivo de vídeo ou câmera RTSP, detecta objetos, acompanha trajetórias e pode emitir passagens, ocupação por região e alertas de aglomeração. A saída v1 de passagens permanece disponível no `stdout` e em JSONL; eventos v2 podem ser enviados ao ERP por uma fila persistente. O projeto não oferece página web.
 
 ```
 janela Godot / vídeo / RTSP → detector substituível → rastreador → linha → eventos JSON
@@ -74,9 +74,11 @@ Cada linha do `stdout` ou de `--events` é um objeto JSON independente:
 {"source_id":"corredor-1","direction":"out","occurred_at":"2026-10-21T03:18:02+00:00","confidence":1.0,"detector_version":"simulator-gray-cow-1","track_id":1,"event_id":"b57cfc99-af30-4174-97ac-5aef92f9365a","schema_version":1}
 ```
 
-`event_id` permite deduplicação pelo consumidor. `occurred_at` está em UTC. Em vídeo gravado, o intervalo entre quadros segue o FPS do arquivo, ancorado ao instante do replay. A confiança `1.0` do detector da simulação representa uma regra de cor, não uma probabilidade calibrada. A integração externa fica responsável por sessões, total esperado, alertas, armazenamento e ERP.
+`event_id` permite deduplicação pelo consumidor. `occurred_at` está em UTC. Em vídeo gravado, o intervalo entre quadros segue o FPS do arquivo, ancorado ao instante do replay. A confiança `1.0` do detector da simulação representa uma regra de cor, não uma probabilidade calibrada. O ERP pode consumir eventos v2 da fila; o fluxo de etapas e as regras operacionais dependem da configuração no ERP.
 
 Em gravações, os eventos também incluem `session_id`, `video_offset_ms` e `time_basis: "replay"`. O deslocamento em milissegundos localiza o quadro no arquivo independentemente de quando ele é reproduzido; `occurred_at` continua indicando o horário do replay, não o horário original de captura. Em RTSP, `time_basis` é ao vivo e não há deslocamento no arquivo.
+
+O [contrato v2](docs/CONTRATO_EVENTOS_V2.md) distingue passagens, ocupação e alertas; a [entrega por webhook](docs/WEBHOOK.md) foi verificada com o receptor local do ERP.
 
 ## Validação e limites
 
@@ -92,6 +94,9 @@ Os testes cobrem detecção da cena simulada, contagem nos dois sentidos, reprod
 
 O procedimento e as métricas para essa avaliação estão em [docs/VALIDACAO.md](docs/VALIDACAO.md).
 
+Para entregar eventos v2 a um receptor HTTP com fila persistente e retentativas,
+consulte [docs/WEBHOOK.md](docs/WEBHOOK.md). O publicador funciona em processo
+separado da análise do vídeo.
 A reprodução temporal com um clipe real está registrada em [docs/VALIDACAO_TEMPO_VIDEO.md](docs/VALIDACAO_TEMPO_VIDEO.md).
 
 As duas frentes planejadas para gravações reais, o protocolo de dados e as dependências de implementação estão em [docs/PREPARACAO_GRAVACOES_REAIS.md](docs/PREPARACAO_GRAVACOES_REAIS.md).
@@ -100,4 +105,44 @@ As histórias pequenas e os links das issues no GitHub estão em [docs/BACKLOG_G
 
 O catálogo inicial de fotos e vídeos reais, com origem e hashes, está em [docs/CATALOGO_MIDIAS_REAIS.md](docs/CATALOGO_MIDIAS_REAIS.md).
 
-A calibração opcional dos limites do curral e regiões por câmera está descrita em [docs/AREAS_MONITORAMENTO.md](docs/AREAS_MONITORAMENTO.md).
+Para demonstrar o detector com gravação real e gerar um relatório de execução, veja [docs/QUALIFICACAO_MODELO.md](docs/QUALIFICACAO_MODELO.md).
+
+Para vídeos de alta resolução com bovinos pequenos, a inferência opcional por recortes e o ensaio MooTrack360 estão em [docs/INFERENCIA_RECORTES.md](docs/INFERENCIA_RECORTES.md).
+
+A comparação dos conjuntos públicos considerados está em [docs/FONTES_VIDEO_REAL.md](docs/FONTES_VIDEO_REAL.md).
+
+Para a apresentação com vídeos reais, seleção de trechos e eventos persistidos
+para um receptor HTTP, consulte [docs/DEMONSTRACAO_VIDEO_REAL.md](docs/DEMONSTRACAO_VIDEO_REAL.md).
+
+A estimativa de ocupação por região, com eventos JSON v2, está em
+[docs/OCUPACAO.md](docs/OCUPACAO.md).
+
+A comparação YOLOX-S/Tiny e a configuração de threads de CPU estão em
+[docs/DETECTOR_CPU.md](docs/DETECTOR_CPU.md).
+
+A bateria reproduzível de parâmetros, as definições de revocação e permanência,
+e o perfil que atingiu as metas locais de 60%/70% estão em
+[docs/BATERIA_DETECCAO.md](docs/BATERIA_DETECCAO.md). Os resultados medidos são
+restritos aos trechos declarados, sem homologação em campo.
+
+A avaliação contínua diurna/noturna de pelo menos 30 minutos, com download,
+checkpoints e métricas por minuto/animal, está em
+[docs/AVALIACAO_30_MINUTOS.md](docs/AVALIACAO_30_MINUTOS.md).
+
+Para comparar YOLOX, YOLOv8n e RT-DETR nas mesmas janelas e avaliar um perfil
+congelado, consulte [docs/COMPARACAO_DETECTORES.md](docs/COMPARACAO_DETECTORES.md).
+
+Para selecionar a linha e fonte do curral ou ordenha, veja
+[docs/PASSAGENS_ACESSO.md](docs/PASSAGENS_ACESSO.md).
+
+A consulta de entradas e saídas por acesso, fonte e sessão está em
+[docs/TOTAIS_ACESSO.md](docs/TOTAIS_ACESSO.md).
+
+Para uma cópia H.264 interpolada a 30/60 FPS para apresentação, preservando os
+resultados da análise, veja [docs/APRESENTACAO_30FPS.md](docs/APRESENTACAO_30FPS.md).
+
+O ensaio na gravação local de 60 segundos, com 87 combinações de parâmetros e filtros,
+rótulos visuais provisórios e falsos positivos explicitados, está em
+[docs/BATERIA_60S.md](docs/BATERIA_60S.md). O documento também registra um snapshot
+com rótulos oficiais de mais de seis minutos do Cow Tracking; as metas de
+qualidade permanecem pendentes.
