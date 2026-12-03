@@ -1,6 +1,6 @@
 # Fazenda Digital — ferramenta local de visão computacional
 
-Este módulo recebe quadros de uma janela Godot, arquivo de vídeo ou câmera RTSP, detecta objetos, acompanha trajetórias e emite **somente eventos de passagem**. Ele não inicia servidor nem oferece página web. Outro sistema pode consumir os eventos JSON do `stdout`, ler um arquivo JSONL ou chamar `CvPipeline.process()` em Python.
+Este módulo recebe quadros de uma janela Godot, arquivo de vídeo ou câmera RTSP, detecta objetos, acompanha trajetórias e pode emitir passagens, ocupação por região e alertas de aglomeração. A saída v1 de passagens permanece disponível no `stdout` e em JSONL; eventos v2 podem ser enviados ao ERP por uma fila persistente. O projeto não oferece página web.
 
 ```
 janela Godot / vídeo / RTSP → detector substituível → rastreador → linha → eventos JSON
@@ -74,11 +74,11 @@ Cada linha do `stdout` ou de `--events` é um objeto JSON independente:
 {"source_id":"corredor-1","direction":"out","occurred_at":"2026-10-21T03:18:02+00:00","confidence":1.0,"detector_version":"simulator-gray-cow-1","track_id":1,"event_id":"b57cfc99-af30-4174-97ac-5aef92f9365a","schema_version":1}
 ```
 
-`event_id` permite deduplicação pelo consumidor. `occurred_at` está em UTC. Em vídeo gravado, o intervalo entre quadros segue o FPS do arquivo, ancorado ao instante do replay. A confiança `1.0` do detector da simulação representa uma regra de cor, não uma probabilidade calibrada. A integração externa fica responsável por sessões, total esperado, alertas, armazenamento e ERP.
+`event_id` permite deduplicação pelo consumidor. `occurred_at` está em UTC. Em vídeo gravado, o intervalo entre quadros segue o FPS do arquivo, ancorado ao instante do replay. A confiança `1.0` do detector da simulação representa uma regra de cor, não uma probabilidade calibrada. O ERP pode consumir eventos v2 da fila; o fluxo de etapas e as regras operacionais dependem da configuração no ERP.
 
 Em gravações, os eventos também incluem `session_id`, `video_offset_ms` e `time_basis: "replay"`. O deslocamento em milissegundos localiza o quadro no arquivo independentemente de quando ele é reproduzido; `occurred_at` continua indicando o horário do replay, não o horário original de captura. Em RTSP, `time_basis` é ao vivo e não há deslocamento no arquivo.
 
-O [contrato candidato v2](docs/CONTRATO_EVENTOS_V2.md) distingue passagens, ocupação e alertas para a futura integração; ele ainda depende de revisão pelo sistema consumidor.
+O [contrato v2](docs/CONTRATO_EVENTOS_V2.md) distingue passagens, ocupação e alertas; a [entrega por webhook](docs/WEBHOOK.md) foi verificada com o receptor local do ERP.
 
 ## Validação e limites
 
