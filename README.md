@@ -9,14 +9,18 @@ janela Godot / vídeo / RTSP → detector substituível → rastreador → linha
 
 ## Visão geral e resultados do projeto
 
-Para entender a arquitetura, o funcionamento e o estado das frentes de CV e ERP, leia o [guia do projeto](docs/GUIA_PROJETO.md). O [relatório técnico de CV](docs/RELATORIO_CV.md) reúne a evolução, os comparativos de modelos, as métricas e as limitações. Os resultados experimentais citados pertencem a branches e worktrees próprias; os comandos abaixo descrevem o código desta `main`.
+Para entender a arquitetura, o funcionamento e o estado das frentes de CV e ERP, leia o [guia do projeto](docs/GUIA_PROJETO.md). O [relatório técnico de CV](docs/RELATORIO_CV.md) reúne a evolução, os comparativos de modelos, as métricas e as limitações. O código consolidado está na `main`. Alguns resultados do relatório vêm de experimentos externos à versão publicada e são identificados como tal.
+
+Para seguir uma instalação completa em outra máquina, consultar [instalação e execução](docs/INSTALACAO_E_USO.md). Todos os caminhos de exemplo partem da raiz do repositório; vídeos, pesos, dados e artefatos não acompanham o clone.
+
+Para contribuir, consulte as [instruções para agentes](AGENTS.md) e as [decisões de trabalho](docs/DECISOES.md).
 
 ## Preparar o ambiente
 
-Requer Python 3.12. Para a demonstração Godot em Linux, também requer FFmpeg, `xprop` e uma sessão X11 ou XWayland. `ffplay` é opcional para prévia ao vivo.
+Requer Python 3.12. O arquivo `requirements.lock` foi preparado para Linux x86_64; em outros sistemas use as dependências declaradas no guia. Para a demonstração Godot em Linux, também requer FFmpeg, `xprop` e uma sessão X11 ou XWayland. `ffplay` é opcional para prévia ao vivo.
 
 ```bash
-cd cv-monitoring
+cd fazenda-digital-cv
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock
 .venv/bin/python -m pip install --no-deps -e .
@@ -24,11 +28,11 @@ python3.12 -m venv .venv
 
 O perfil travado inclui ONNX Runtime e ferramentas de teste. Uma instalação apenas do núcleo pode usar `pip install -e .`; para inferência real, `pip install -e '.[onnx]'`.
 
-## Demonstração com o executável fornecido
+## Demonstração com o simulador Godot
 
 ```bash
 .venv/bin/fazenda-cv \
-  --godot ../ttttttttttttttttttttttttttttttttttttttttttt.x86_64 \
+  --godot /caminho/para/simulador.x86_64 \
   --simulator --preview \
   --events artifacts/passagens.jsonl \
   --annotated artifacts/apresentacao.avi
@@ -36,7 +40,7 @@ O perfil travado inclui ONNX Runtime e ferramentas de teste. Uma instalação ap
 
 O comando abre o Godot e captura **somente a janela do simulador**. No jogo, use **Spawn Vacas**, **Porteira** e **Passar Porteira** para produzir movimento. O terminal mostra objetos visíveis, entradas e saídas; `--preview` mostra as caixas e a linha em tempo real, e o AVI pode ser reproduzido após encerrar com `Ctrl+C`. O modo simulador reconhece o corpo cinza das vacas dessa cena por cor; não usa esse critério em vídeo de fazenda. A linha padrão fica sobre a abertura da porteira observada no vídeo (`--line 0.34 0.32 0.34 0.13`). Ajuste os quatro valores normalizados com `--line X1 Y1 X2 Y2` se mudar o enquadramento.
 
-O exemplo supõe que o executável esteja na pasta ao lado do repositório. Em outro computador, informe seu caminho em `--godot`.
+O executável do simulador não acompanha este repositório. Substitua o caminho pelo arquivo obtido separadamente; este modo requer Linux com X11 ou XWayland.
 
 Para desenhar a linha sobre a porteira, instale a variante gráfica do OpenCV no ambiente virtual e acrescente `--draw-line` ao comando acima:
 
@@ -88,7 +92,7 @@ O [contrato v2](docs/CONTRATO_EVENTOS_V2.md) distingue passagens, ocupação e a
 .venv/bin/pytest -q
 ```
 
-Um hook Git executa esses comandos antes de cada commit e o fluxo de CI repete os testes. Vídeos, modelos, eventos locais e credenciais ficam fora do Git.
+Execute esses comandos antes de enviar alterações; o fluxo de CI também verifica o projeto. Um hook local pode ser configurado pelo desenvolvedor. Vídeos, modelos, eventos locais e credenciais ficam fora do Git.
 
 Os testes cobrem detecção da cena simulada, contagem nos dois sentidos, reprodução de AVI até JSON e vídeo anotado, e formato de entrada do adaptador YOLOX. Neste ambiente, a captura da janela Godot foi verificada com curral vazio (80 quadros, zero contagens) e com duas vacas visíveis; uma reprodução com a porteira produziu uma passagem. Isso demonstra a integração, não precisão em fazenda. Sobreposição de animais, mudança de ângulo e câmera RTSP ainda exigem avaliação com dados reais.
 

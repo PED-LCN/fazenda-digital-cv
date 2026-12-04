@@ -8,8 +8,7 @@ e fim para detectar desalinhamento antes de interpretar as métricas.
 
 Os perfis, origens e hashes dos pesos constam em
 [`configs/benchmark/cattle_detectors.json`](../configs/benchmark/cattle_detectors.json).
-Os caminhos são relativos à configuração. O exemplo assume a worktree ao lado
-de `cv-monitoring`, onde estão os dados e modelos locais.
+Os caminhos dos pesos são relativos ao arquivo de configuração e apontam para `models/` na raiz. Obtenha os arquivos externos e confira os hashes antes do ensaio; ajuste uma cópia da configuração caso use outros diretórios.
 
 ## Preparação em Linux
 
@@ -37,7 +36,7 @@ python3.12 -m venv .venv
 ```bash
 PYTHONPATH=src YOLO_CONFIG_DIR=artifacts/ultralytics .venv/bin/python \
   scripts/compare_cattle_detectors.py \
-  --data ../cv-monitoring/datasets/cow_tracking/extracted \
+  --data ./datasets/cow_tracking/extracted \
   --config configs/benchmark/cattle_detectors.json \
   --output artifacts/comparacao-01
 ```
@@ -56,9 +55,9 @@ por ID mensurável. A presença de `frozen.json` permite rodar o teste reservado
 ```bash
 PYTHONPATH=src YOLO_CONFIG_DIR=artifacts/ultralytics .venv/bin/python \
   scripts/compare_cattle_detectors.py \
-  --data ../cv-monitoring/datasets/cow_tracking/extracted \
+  --data ./datasets/cow_tracking/extracted \
   --frozen artifacts/comparacao-01/frozen.json \
-  --archive ../cv-monitoring/datasets/cow_tracking/downloads/tracking.tar.gz \
+  --archive ./datasets/cow_tracking/downloads/tracking.tar.gz \
   --output artifacts/comparacao-01-reservado
 ```
 

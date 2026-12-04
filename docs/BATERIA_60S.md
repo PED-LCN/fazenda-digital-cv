@@ -89,7 +89,7 @@ No checkout com os dados, `artifacts/battery60/` contém:
 
 Os rótulos ficam em `datasets/mootrack360/local_review_60s.json`. Para repetir,
 use outro diretório de resultados, preservando os relatórios existentes, com
-`PYTHONPATH` apontando ao `src` da branch #42 ou #44 e o ambiente virtual com ONNX.
+`PYTHONPATH=src` apontando ao código consolidado e o ambiente virtual com ONNX.
 Os executores locais possuem caminhos absolutos para o checkout com os dados.
 
 SHA-256 da fonte: `0c6ef452302812ba91f341a446a4853c8652e3fee563f71735f82a01b71adaa4`.
