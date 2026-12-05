@@ -70,6 +70,10 @@ Ao processar um arquivo com FPS válido, `--annotated` e `--preview` usam o FPS 
 
 Para hardware mais limitado, comece com `--fps 5 --width 640 --height 360` na captura da janela e `--max-width 640` em vídeo ou RTSP; compare perda de passagens e latência antes de reduzir ainda mais. A prévia e a gravação anotada são opcionais.
 
+## Transmissão de vídeo
+
+Use o [guia de transmissão MJPEG](docs/TRANSMISSAO_VIDEO.md) para exibir os quadros anotados no frontend.
+
 ## Contrato de saída
 
 Cada linha do `stdout` ou de `--events` é um objeto JSON independente:

@@ -31,6 +31,7 @@ from fazenda_cv.sources import (
     find_x11_window,
     launch_godot,
 )
+from fazenda_cv.stream_server import FrameHub, MjpegServer
 from fazenda_cv.tiled_detection import TiledDetector
 from fazenda_cv.webhook import EventOutbox
 
@@ -123,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-frames", type=int, default=0, help="Limita quadros para demonstração/teste"
     )
+    parser.add_argument("--stream-port", type=int, default=0, help="Porta MJPEG; 0 desativa")
+    parser.add_argument("--loop", action="store_true", help="Repete o arquivo de vídeo")
     return parser
 
 
@@ -290,6 +293,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("cpu-threads deve ser positivo")
     if args.fps < 1 or args.width < 16 or args.height < 16 or args.max_width < 0:
         parser.error("fps, largura e altura devem ser positivos")
+    if not 0 <= args.stream_port <= 65535:
+        parser.error("--stream-port deve estar entre 0 e 65535")
+    if args.loop and (not args.source or not Path(args.source).is_file()):
+        parser.error("--loop exige um arquivo de vídeo local")
     if args.max_frames < 0:
         parser.error("max-frames não pode ser negativo")
     if not 0 < args.confidence_threshold <= 1:
@@ -360,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
     occupancy_file = None
     alert_file = None
     frame_stream = None
+    stream_hub = FrameHub() if args.stream_port else None
+    stream_server = None
     frames = 0
     started = time.monotonic()
     try:
@@ -391,122 +400,144 @@ def main(argv: list[str] | None = None) -> int:
             event_file = args.events.open("a", encoding="utf-8")
         if args.simulator:
             print("Captura iniciada; crie vacas no Godot.", file=sys.stderr)
-        frame_stream = source.frames()
-        for sample in frame_stream:
-            frame = sample.image
-            if args.max_width and frame.shape[1] > args.max_width:
-                new_height = round(frame.shape[0] * args.max_width / frame.shape[1])
-                frame = cv2.resize(frame, (args.max_width, new_height))
-            if args.draw_line:
-                image = frame.copy()
-                cv2.putText(
-                    image,
-                    "Pressione L para desenhar; Q para sair",
-                    (12, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    (255, 255, 255),
-                    2,
-                )
-                cv2.imshow("Fazenda CV - aguardando calibracao", image)
-                key = cv2.waitKey(1) & 0xFF
-                if key in (ord("q"), 27):
-                    break
-                if key != ord("l"):
-                    continue
-                cv2.destroyWindow("Fazenda CV - aguardando calibracao")
-                line, frame = _draw_line(frame, frame_stream)
-                pipeline = CvPipeline(
-                    detector, args.source_id, line, count_passages=not args.detection_only
-                )
-                started = time.monotonic()
-                print(
-                    f"Linha escolhida: --line {line.start[0]:.4f} {line.start[1]:.4f} "
-                    f"{line.end[0]:.4f} {line.end[1]:.4f}",
-                    file=sys.stderr,
-                )
-                args.draw_line = False
-            result = pipeline.process(
-                frame,
-                sample.occurred_at,
-                session_id=sample.session_id,
-                video_offset_ms=sample.video_offset_ms,
-                time_basis=sample.time_basis,
+        if stream_hub:
+            stream_server = MjpegServer(stream_hub, port=args.stream_port)
+            stream_server.start()
+            print(
+                f"Transmissão MJPEG: http://127.0.0.1:{args.stream_port}/stream.mjpg",
+                file=sys.stderr,
             )
-            if area and (occupancy_file or outbox or crowding):
-                occupancy = measure_occupancy(
-                    result.detections,
-                    area,
-                    (frame.shape[1], frame.shape[0]),
-                    session_id=sample.session_id or live_session,
-                    occurred_at=sample.occurred_at,
-                    time_basis=sample.time_basis,
-                    video_offset_ms=sample.video_offset_ms,
-                )
-                for measurement in occupancy:
-                    payload_v2 = measurement.to_dict()
-                    if occupancy_file:
-                        occupancy_file.write(json.dumps(payload_v2) + "\n")
-                        occupancy_file.flush()
-                    if outbox:
-                        outbox.enqueue(payload_v2)
-                    alert = crowding.update(measurement) if crowding else None
-                    if alert:
-                        alert_payload = alert.to_dict()
-                        if alert_file:
-                            alert_file.write(json.dumps(alert_payload) + "\n")
-                            alert_file.flush()
-                        if outbox:
-                            outbox.enqueue(alert_payload)
-            report.record_frame(len(result.detections), len(result.events))
-            frames += 1
-            for event in result.events:
-                if outbox:
-                    wrapped = passage_to_integration_event(
-                        event, access_id=args.access_id, session_id=live_session
+        while True:
+            frames_before_replay = frames
+            frame_stream = source.frames()
+            for sample in frame_stream:
+                frame = sample.image
+                if args.max_width and frame.shape[1] > args.max_width:
+                    new_height = round(frame.shape[0] * args.max_width / frame.shape[1])
+                    frame = cv2.resize(frame, (args.max_width, new_height))
+                if args.draw_line:
+                    image = frame.copy()
+                    cv2.putText(
+                        image,
+                        "Pressione L para desenhar; Q para sair",
+                        (12, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        (255, 255, 255),
+                        2,
                     )
-                    outbox.enqueue(wrapped.to_dict())
-                payload = json.dumps(event.to_dict(), ensure_ascii=False, separators=(",", ":"))
-                print(payload, flush=True)
-                if event_file:
-                    event_file.write(payload + "\n")
-                    event_file.flush()
-            if args.annotated or args.preview:
-                image = pipeline.annotate(frame, result, area=area)
-                if area:
-                    image = annotate_areas(image, area)
-                height, width = image.shape[:2]
-                output_fps = _output_fps(source, args.fps)
-                if args.annotated:
-                    if writer is None:
-                        writer = _open_writer(args.annotated, width, height, output_fps)
-                    writer.write(image)
-                if args.preview:
-                    if preview is None:
-                        preview = _open_preview(width, height, output_fps)
-                    try:
-                        assert preview.stdin is not None
-                        preview.stdin.write(image.tobytes())
-                    except BrokenPipeError:
-                        print("A prévia foi fechada; o processamento continuará.", file=sys.stderr)
-                        args.preview = False
-            if frames % max(1, args.fps * 3) == 0:
-                elapsed = max(time.monotonic() - started, 0.001)
-                print(
-                    f"Quadros: {frames} | objetos: {len(result.detections)} | "
-                    f"entradas: {result.in_count} | saídas: {result.out_count} | "
-                    f"processamento: {frames / elapsed:.1f} fps",
-                    file=sys.stderr,
-                    flush=True,
+                    cv2.imshow("Fazenda CV - aguardando calibracao", image)
+                    key = cv2.waitKey(1) & 0xFF
+                    if key in (ord("q"), 27):
+                        break
+                    if key != ord("l"):
+                        continue
+                    cv2.destroyWindow("Fazenda CV - aguardando calibracao")
+                    line, frame = _draw_line(frame, frame_stream)
+                    pipeline = CvPipeline(
+                        detector, args.source_id, line, count_passages=not args.detection_only
+                    )
+                    started = time.monotonic()
+                    print(
+                        f"Linha escolhida: --line {line.start[0]:.4f} {line.start[1]:.4f} "
+                        f"{line.end[0]:.4f} {line.end[1]:.4f}",
+                        file=sys.stderr,
+                    )
+                    args.draw_line = False
+                result = pipeline.process(
+                    frame,
+                    sample.occurred_at,
+                    session_id=sample.session_id,
+                    video_offset_ms=sample.video_offset_ms,
+                    time_basis=sample.time_basis,
                 )
-            if args.max_frames and frames >= args.max_frames:
-                break
+                if area and (occupancy_file or outbox or crowding):
+                    occupancy = measure_occupancy(
+                        result.detections,
+                        area,
+                        (frame.shape[1], frame.shape[0]),
+                        session_id=sample.session_id or live_session,
+                        occurred_at=sample.occurred_at,
+                        time_basis=sample.time_basis,
+                        video_offset_ms=sample.video_offset_ms,
+                    )
+                    for measurement in occupancy:
+                        payload_v2 = measurement.to_dict()
+                        if occupancy_file:
+                            occupancy_file.write(json.dumps(payload_v2) + "\n")
+                            occupancy_file.flush()
+                        if outbox:
+                            outbox.enqueue(payload_v2)
+                        alert = crowding.update(measurement) if crowding else None
+                        if alert:
+                            alert_payload = alert.to_dict()
+                            if alert_file:
+                                alert_file.write(json.dumps(alert_payload) + "\n")
+                                alert_file.flush()
+                            if outbox:
+                                outbox.enqueue(alert_payload)
+                report.record_frame(len(result.detections), len(result.events))
+                frames += 1
+                for event in result.events:
+                    if outbox:
+                        wrapped = passage_to_integration_event(
+                            event, access_id=args.access_id, session_id=live_session
+                        )
+                        outbox.enqueue(wrapped.to_dict())
+                    payload = json.dumps(event.to_dict(), ensure_ascii=False, separators=(",", ":"))
+                    print(payload, flush=True)
+                    if event_file:
+                        event_file.write(payload + "\n")
+                        event_file.flush()
+                if args.annotated or args.preview or stream_hub:
+                    image = pipeline.annotate(frame, result, area=area)
+                    if area:
+                        image = annotate_areas(image, area)
+                    if stream_hub:
+                        stream_hub.publish(image)
+                    height, width = image.shape[:2]
+                    output_fps = _output_fps(source, args.fps)
+                    if args.annotated:
+                        if writer is None:
+                            writer = _open_writer(args.annotated, width, height, output_fps)
+                        writer.write(image)
+                    if args.preview:
+                        if preview is None:
+                            preview = _open_preview(width, height, output_fps)
+                        try:
+                            assert preview.stdin is not None
+                            preview.stdin.write(image.tobytes())
+                        except BrokenPipeError:
+                            print(
+                                "A prévia foi fechada; o processamento continuará.", file=sys.stderr
+                            )
+                            args.preview = False
+                if frames % max(1, args.fps * 3) == 0:
+                    elapsed = max(time.monotonic() - started, 0.001)
+                    print(
+                        f"Quadros: {frames} | objetos: {len(result.detections)} | "
+                        f"entradas: {result.in_count} | saídas: {result.out_count} | "
+                        f"processamento: {frames / elapsed:.1f} fps",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                if args.max_frames and frames >= args.max_frames:
+                    break
+            else:
+                if args.loop and frames > frames_before_replay:
+                    pipeline = CvPipeline(
+                        detector, args.source_id, line, count_passages=not args.detection_only
+                    )
+                    continue
+            break
     except KeyboardInterrupt:
         pass
     except (OSError, RuntimeError, ValueError) as error:
         print(f"Erro: {error}", file=sys.stderr)
         return 2
     finally:
+        if stream_server:
+            stream_server.close()
         if frame_stream is not None:
             frame_stream.close()
         if _gui_available():
