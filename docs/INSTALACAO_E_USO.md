@@ -65,3 +65,5 @@ Para publicar eventos v2, configure o receptor e sua credencial conforme [WEBHOO
 Os documentos de avaliação usam caminhos relativos a esta raiz, como `datasets/`, `models/` e `artifacts/`. Instale ou produza cada entrada indicada antes de executar; arquivos citados como artefatos históricos podem não estar disponíveis. Modelos adicionais, como YOLOv8 ou RT-DETR, exigem as dependências e pesos específicos descritos em [COMPARACAO_DETECTORES.md](COMPARACAO_DETECTORES.md). A disponibilidade dos dados e seu direito de uso devem ser verificados na fonte.
 
 Os parâmetros de um experimento são específicos da fonte e não devem ser tratados como calibração pronta para uma câmera diferente. Registre versão do código, arquivos, hashes, configuração, hardware e divisão dos dados; mantenha testes reservados separados dos dados usados para ajustes.
+
+Para publicar os quadros anotados ao frontend, use `--stream-port 8081` no processo de análise. O stream é contínuo e o processo precisa permanecer ativo. Consulte [TRANSMISSAO_VIDEO.md](TRANSMISSAO_VIDEO.md) para o comando completo, proxy local e configuração de um frontend hospedado.
