@@ -494,7 +494,16 @@ def main(argv: list[str] | None = None) -> int:
                     if area:
                         image = annotate_areas(image, area)
                     if stream_hub:
-                        stream_hub.publish(image)
+                        stream_hub.publish(
+                            image,
+                            {
+                                "source_id": args.source_id,
+                                "frame": frames,
+                                "detections": len(result.detections),
+                                "entries": result.in_count,
+                                "exits": result.out_count,
+                            },
+                        )
                     height, width = image.shape[:2]
                     output_fps = _output_fps(source, args.fps)
                     if args.annotated:

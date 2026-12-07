@@ -34,7 +34,7 @@ Com o processo ativo, abra `http://127.0.0.1:8081/stream.mjpg` no navegador que 
 | Tipo de conteúdo | `multipart/x-mixed-replace; boundary=frame` |
 | Quadros | JPEG anotado, sem áudio |
 
-Esta versão da API de stream fornece imagens; **não fornece um endpoint `/status` para métricas**. As passagens e outros eventos do CV devem ser consumidos pela integração de eventos, não inferidos do MJPEG.
+O endpoint `GET /status` retorna JSON com `available`, `source_id`, `frame`, `detections`, `entries` e `exits`. `detections` descreve o último quadro processado; `entries` e `exits` são os totais acumulados na sessão. Antes do primeiro quadro, `available` é `false`. A resposta usa `Cache-Control: no-store` e permite CORS para que o frontend leia as métricas pelo proxy. Isso é um resumo para demonstração; os eventos completos continuam no fluxo de eventos do CV.
 
 ## Consumir no frontend local
 
