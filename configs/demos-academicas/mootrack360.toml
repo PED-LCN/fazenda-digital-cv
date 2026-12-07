@@ -1,0 +1,8 @@
+backend = "mootrack360"
+path = "../../../cv-monitoring/models/mootrack360/yolo11n-best.pt"
+source_url = "https://zenodo.org/records/20287681"
+license = "CC BY-NC-SA 4.0"
+sha256 = "ebcae64ddb2c646e53de74965993dd92b184e9cf8eb2c263dbb073f26ea5b72b"
+input_size = 800
+cattle_class_id = 0
+class_names = ["cow/lying", "cow/standing"]

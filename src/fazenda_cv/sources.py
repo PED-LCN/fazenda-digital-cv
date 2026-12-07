@@ -98,7 +98,15 @@ class OpenCVSource:
                 ):
                     raise ValueError("Seleção de trecho exige FPS válido")
                 started_at = datetime.now(UTC)
+                first = round(self.start_seconds * self.fps) if self.fps else 0
                 frame_index = 0
+                if first:
+                    seeked = capture.set(cv2.CAP_PROP_POS_FRAMES, first)
+                    position = round(capture.get(cv2.CAP_PROP_POS_FRAMES))
+                    if seeked and position >= first:
+                        frame_index = position
+                    else:
+                        capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 while True:
                     ok = capture.grab()
                     if not ok:
@@ -110,7 +118,6 @@ class OpenCVSource:
                         seconds >= self.start_seconds + self.duration_seconds
                     ):
                         break
-                    first = round(self.start_seconds * self.fps) if self.fps else 0
                     if index < first or (index - first) % self.frame_step:
                         continue
                     ok, frame = capture.retrieve()

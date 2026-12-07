@@ -18,6 +18,20 @@ Um trecho negativo deve representar uma situação em que o alerta seria plausí
 
 ## Caixas MOT do MooTrack360
 
-O pacote público `TrackEval_evaluation_code.zip` fornece caixas e IDs temporários por quadro. `read_mot_boxes` lê as caixas MOT e exige que a escala para o vídeo decodificado seja informada. Na inspeção do primeiro quadro de `1hour_annotated_sequence.mp4`, as três caixas do quadro 1 alinharam visualmente aos três bovinos centrais ao usar `coordinate_scale=2`. Os metadados `seqinfo.ini` declaram 2944 × 2944, iguais ao MP4, mas as coordenadas das caixas estão aproximadamente na metade da resolução. Confirme a escala em outros quadros antes de uma avaliação completa.
+O pacote público `TrackEval_evaluation_code.zip` fornece caixas e IDs temporários por quadro. `read_mot_boxes` lê as caixas MOT e exige que a escala para o vídeo decodificado seja informada. No plano nativo do MP4 (2944 × 2944), as coordenadas MOT são aproximadamente metade da resolução e podem ser projetadas com fator 2. O aplicativo reduz o quadro para 960 × 960; nessa saída, o fator correto é `960/1472=0.652173913`, confirmado na comparação do trecho inicial. Os metadados `seqinfo.ini` declaram 2944 × 2944, mas não refletem o plano de coordenadas efetivamente usado para as caixas.
 
 O início do MP4 correspondente foi obtido por requisição parcial em 15/11/2026 e permanece fora do Git. O arquivo MOT tem 53.920 quadros; o MP4 declara cerca de 53.946 quadros e 14,985 FPS, enquanto `seqinfo.ini` declara 10 FPS. Alinhe por número de quadro, sem converter pelo FPS do INI. Essas caixas permitem avaliar detecção e rastreamento no trecho correspondente. Elas **não** fornecem região autorizada nem episódios de alerta; a issue #3 ainda precisa desses rótulos independentes.
+
+O `gt.txt` local cobre todos os 53.920 quadros anotados e oito IDs. A referência varia
+de 3 a 8 animais visíveis por quadro. A avaliação executada até agora usa apenas os
+primeiros 150 quadros, onde aparecem três IDs; não representa a variedade de ocupação
+da hora completa. Para as observações da aplicação reduzidas a 960 × 960, o fator de
+escala correto do GT é `960 / 1472 = 0.652173913`, pois o pacote oficial declara que
+as imagens foram reduzidas a 50% antes de gerar as caixas. O valor `2` citado em
+registros antigos não deve ser usado para comparar essas observações. O vídeo completo
+de 17,59 GB ainda não está local; o trecho de 10 s serve apenas para smoke test.
+
+O GT tem 350.272 caixas. A distribuição por quadro é: 3 bovinos em 1.580 quadros;
+4 em 4.760; 5 em 450; 6 em 19.730; 7 em 13.338; e 8 em 14.062. O avaliador
+amostra a cada segundo e inclui o último quadro anotado; com
+`--require-full-ground-truth`, recusa resultados que não alcancem essa cobertura.

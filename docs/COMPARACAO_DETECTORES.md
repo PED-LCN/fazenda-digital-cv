@@ -1,3 +1,5 @@
+> **Status:** este documento registra o fluxo legado baseado em YOLOX/ONNX. O caminho principal atual usa o checkpoint MooTrack360 YOLO11l e ByteTrack; consulte [YOLO11 no app configurável](YOLO11_APP.md) e [resultado dos testes dos modelos pré-treinados](RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md). Os resultados antigos permanecem como histórico e não descrevem o perfil padrão atual.
+
 # Comparação de detectores para monitoramento
 
 O ensaio de desenvolvimento usa 90 quadros do `video1` do

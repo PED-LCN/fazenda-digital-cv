@@ -1,0 +1,1 @@
+{"sources":[{"source_id":"appleton","authorized_area":[[0,0],[1,0],[1,1],[0,1]],"regions":[{"region_id":"pasto","polygon":[[0,0.45],[0.85,0.45],[0.85,0.82],[0,0.82]]}]},{"source_id":"feno","authorized_area":[[0,0.43],[1,0.43],[1,0.66],[0,0.66]],"regions":[{"region_id":"cocho","polygon":[[0.08,0.45],[0.84,0.45],[0.84,0.63],[0.08,0.63]]}]}]}

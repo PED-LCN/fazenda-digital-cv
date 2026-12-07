@@ -195,3 +195,28 @@ def test_ranged_download_resumes_and_checks_official_digest(tmp_path, monkeypatc
     assert archive.read_bytes() == data
     assert calls == [f"bytes=8-{len(data) - 1}"]
     assert result["status"] == "verified"
+
+
+def test_long_job_freezes_pretrained_yolo11_model_card_without_test_tuning(tmp_path):
+    import importlib.util
+
+    repository = Path(__file__).resolve().parents[1]
+    path_script = repository / "scripts/run_long_cattle_job.py"
+    spec = importlib.util.spec_from_file_location("long_job_config", path_script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    card_path = repository / "configs/models/mootrack360-yolo11l.toml"
+
+    configuration, card = module.frozen_configuration(card_path, threads=2)
+    assert card.backend == "mootrack360"
+    assert configuration["model_sha256"] == card.sha256
+    assert configuration["confidence_threshold"] == 0.25
+    assert configuration["nms_iou_threshold"] == 0.7
+    assert configuration["inference_region"] == "full_frame"
+    assert "no held-out test tuning" in configuration["parameters_source"]
+
+    module.freeze_configuration(configuration, tmp_path)
+    module.freeze_configuration(configuration, tmp_path)
+    changed = {**configuration, "confidence_threshold": 0.2}
+    with pytest.raises(ValueError, match="não pode mudar"):
+        module.freeze_configuration(changed, tmp_path)

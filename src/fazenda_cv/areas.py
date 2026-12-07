@@ -93,6 +93,7 @@ class MonitoringArea:
     source_id: str
     authorized_area: NormalizedPolygon
     regions: dict[str, NormalizedPolygon]
+    excluded_detection_regions: tuple[NormalizedPolygon, ...] = ()
 
 
 def _polygon(value: object) -> NormalizedPolygon:
@@ -120,7 +121,13 @@ def load_areas(path: str | Path) -> dict[str, MonitoringArea]:
         raise ValueError("Configure ao menos uma fonte")
     sources = {}
     for item in document["sources"]:
-        if not isinstance(item, dict) or set(item) != {"source_id", "authorized_area", "regions"}:
+        required = {"source_id", "authorized_area", "regions"}
+        optional = {"excluded_detection_regions"}
+        if (
+            not isinstance(item, dict)
+            or not required <= set(item)
+            or set(item) - required - optional
+        ):
             raise ValueError("Fonte exige source_id, authorized_area e regions")
         source_id = item["source_id"]
         if not isinstance(source_id, str) or not source_id.strip() or source_id in sources:
@@ -136,7 +143,13 @@ def load_areas(path: str | Path) -> dict[str, MonitoringArea]:
             if not isinstance(region_id, str) or not region_id.strip() or region_id in regions:
                 raise ValueError("region_id inválido ou duplicado")
             regions[region_id] = _polygon(region["polygon"])
-        sources[source_id] = MonitoringArea(source_id, authorized, regions)
+        exclusions = item.get("excluded_detection_regions", [])
+        if not isinstance(exclusions, list):
+            raise ValueError("excluded_detection_regions deve ser uma lista de polígonos")
+        excluded_detection_regions = tuple(_polygon(polygon) for polygon in exclusions)
+        sources[source_id] = MonitoringArea(
+            source_id, authorized, regions, excluded_detection_regions
+        )
     return sources
 
 

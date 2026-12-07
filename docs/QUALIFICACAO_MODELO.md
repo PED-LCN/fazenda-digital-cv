@@ -1,3 +1,5 @@
+> **Status:** este documento registra o fluxo legado baseado em YOLOX/ONNX. O caminho principal atual usa o checkpoint MooTrack360 YOLO11l e ByteTrack; consulte [YOLO11 no app configurável](YOLO11_APP.md) e [resultado dos testes dos modelos pré-treinados](RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md). Os resultados antigos permanecem como histórico e não descrevem o perfil padrão atual.
+
 # Qualificação de pesos para vídeo real
 
 O adaptador atual recebe saída bruta YOLOX em ONNX. O [repositório oficial do YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) publica código e artefatos; sua [licença de código](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE) é Apache-2.0. Confirme separadamente a licença e a origem dos pesos específicos escolhidos. A classe `cow` em COCO é um ponto de partida, não prova de desempenho no curral.
@@ -22,7 +24,7 @@ Para a próxima entrega, use um trecho real completo e documente URL, licença, 
 
 ## Ensaio com caixas correspondentes ao vídeo
 
-Em 15/11/2026, os primeiros quadros de `1hour_annotated_sequence.mp4` do MooTrack360 foram abertos. O `gt.txt` do pacote TrackEval foi alinhado ao vídeo por número de quadro, com `coordinate_scale=2` após inspeção visual das três caixas do quadro inicial. `seqinfo.ini` declara 2944 × 2944 e 10 FPS, mas as caixas aparecem em aproximadamente metade da resolução do MP4 de 2944 × 2944 e 14,985 FPS; portanto esses metadados exigem verificação adicional no vídeo completo.
+Em 15/11/2026, os primeiros quadros de `1hour_annotated_sequence.mp4` do MooTrack360 foram abertos. A inspeção visual inicial sustentou um fator `2` para coordenadas no plano nativo de 2944 × 2944, mas esse fator não é o correto para observações do aplicativo já reduzidas a 960 × 960. O pacote oficial declara `img_resize=0.5`: as caixas estão no plano de 1472 × 1472. Portanto, para a avaliação atual em 960 × 960, use `coordinate_scale=960/1472=0.652173913`. `seqinfo.ini` declara 2944 × 2944 e 10 FPS, enquanto o MP4 declara 2944 × 2944 e 14,985 FPS; a avaliação deve alinhar pelo índice do quadro, não pelo FPS do INI. A primeira comparação quantitativa foi validada no clipe inicial de 150 quadros com essa escala; a avaliação completa ainda depende do vídeo de uma hora íntegro.
 
 ```bash
 .venv/bin/python scripts/evaluate_mot_detector.py \

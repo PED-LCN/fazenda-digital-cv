@@ -1,3 +1,5 @@
+> **Status:** este documento registra o fluxo legado baseado em YOLOX/ONNX. O caminho principal atual usa o checkpoint MooTrack360 YOLO11l e ByteTrack; consulte [YOLO11 no app configurável](YOLO11_APP.md) e [resultado dos testes dos modelos pré-treinados](RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md). Os resultados antigos permanecem como histórico e não descrevem o perfil padrão atual.
+
 # Preparação para gravações reais: monitoramento e movimentação
 
 Este documento prepara duas frentes independentes sobre a ferramenta local atual. Ele não declara precisão em campo nem ativa alertas ou integração. A captura Godot validou o caminho de vídeo até eventos; o detector por cor do simulador não serve para imagens reais. O adaptador real existente aceita YOLOX ONNX, mas o repositório não distribui pesos.

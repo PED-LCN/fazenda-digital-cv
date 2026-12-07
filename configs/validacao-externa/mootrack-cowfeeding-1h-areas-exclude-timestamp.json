@@ -1,0 +1,17 @@
+{
+  "sources": [
+    {
+      "source_id": "cowfeeding-1h-cam1",
+      "authorized_area": [[0, 0], [1, 0], [1, 1], [0, 1]],
+      "regions": [
+        {
+          "region_id": "vista-completa",
+          "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]
+        }
+      ],
+      "excluded_detection_regions": [
+        [[0.79, 0.03], [0.98, 0.03], [0.98, 0.09], [0.79, 0.09]]
+      ]
+    }
+  ]
+}

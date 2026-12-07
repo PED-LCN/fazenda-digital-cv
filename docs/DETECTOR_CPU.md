@@ -1,3 +1,5 @@
+> **Status:** este documento registra o fluxo legado baseado em YOLOX/ONNX. O caminho principal atual usa o checkpoint MooTrack360 YOLO11l e ByteTrack; consulte [YOLO11 no app configurável](YOLO11_APP.md) e [resultado dos testes dos modelos pré-treinados](RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md). Os resultados antigos permanecem como histórico e não descrevem o perfil padrão atual.
+
 # Comparação de detector e CPU — #38
 
 O CLI aceita `--cpu-threads` (padrão 4), controlando threads internas do ONNX Runtime e usando uma thread entre operadores. Isso limita o paralelismo sem alterar detecções. No primeiro quadro anotado, Tiny com recortes 512/64 demorou 6,661 s com uma thread, 3,551 s com duas e 2,020 s com quatro. Medidas únicas, sujeitas à carga/temperatura; não equivalem a benchmark de hardware.

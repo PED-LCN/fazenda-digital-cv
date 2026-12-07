@@ -1,6 +1,6 @@
 # Fazenda Digital — ferramenta local de visão computacional
 
-Este módulo recebe quadros de uma janela Godot, arquivo de vídeo ou câmera RTSP, detecta objetos, acompanha trajetórias e emite **somente eventos de passagem**. Ele não inicia servidor nem oferece página web. Outro sistema pode consumir os eventos JSON do `stdout`, ler um arquivo JSONL ou chamar `CvPipeline.process()` em Python.
+Este módulo recebe quadros de uma janela Godot, arquivo de vídeo ou câmera RTSP, detecta bovinos, acompanha trajetórias e gera registros de passagem e ocupação. Outro sistema pode consumir os eventos JSON do `stdout`, ler um arquivo JSONL ou chamar `CvPipeline.process()` em Python.
 
 ```
 janela Godot / vídeo / RTSP → detector substituível → rastreador → linha → eventos JSON
@@ -18,7 +18,7 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install --no-deps -e .
 ```
 
-O perfil travado inclui ONNX Runtime e ferramentas de teste. Uma instalação apenas do núcleo pode usar `pip install -e .`; para inferência real, `pip install -e '.[onnx]'`.
+O perfil travado inclui ONNX Runtime e ferramentas de teste. O detector principal para vídeo de fazenda é o checkpoint MooTrack360 YOLO11l; instale o extra `.[mootrack]` e siga o preparo de PyTorch CPU descrito em [YOLO11 no app configurável](docs/YOLO11_APP.md). O extra `.[onnx]` mantém compatibilidade com o adaptador YOLOX legado, não é requisito do caminho principal.
 
 ## Demonstração com o executável fornecido
 
@@ -50,13 +50,31 @@ Se a captura da janela não estiver disponível no computador de apresentação,
 ```bash
 .venv/bin/fazenda-cv \
   --source 'rtsp://camera/stream' \
-  --model ./models/bovinos.onnx \
+  --model-card configs/models/mootrack360-yolo11l.toml \
+  --tracker bytetrack \
   --source-id corredor-1 \
   --line 0.5 1 0.5 0 \
   --events artifacts/passagens-reais.jsonl
 ```
 
-A fonte muda sem alterar o rastreamento, a contagem ou o contrato de eventos. O detector real espera um modelo **YOLOX ONNX com saída bruta** e classe bovino 19 no mapa COCO por padrão; `--class-id` e `--input-size` permitem ajustar outro modelo compatível. O pré-processamento segue a [demonstração oficial de YOLOX para ONNX Runtime](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/demo/ONNXRuntime/onnx_inference.py). Nenhum peso está incluído. O identificador do detector registra parte do SHA-256 dos pesos usados. Antes da distribuição, registre também origem e licença dos pesos e dos dados. Trocar a entrada pela câmera não comprova a qualidade das detecções: serão necessários pesos licenciados, ajuste da linha, vídeo real anotado e medição em campo.
+A fonte e o acesso são escolhidos na execução. Coordenadas da linha e do `source-id`
+devem ser calibradas por câmera; use `--gate ... --access-id ...` para um segmento
+finito. No vídeo anotado, cada caixa bovina mostra a confiança e o ID do rastreador
+quando disponível; os rótulos alternam entre acima e abaixo para reduzir colisões.
+A faixa de passagem é translúcida, e o painel exibe entradas/saídas ou ocupação.
+Essas informações fazem parte da visualização; linhas e áreas são configuração por
+câmera. O `model-card` seleciona o detector e registra hash, origem, licença, classes,
+resolução de entrada e limiar padrão. `--confidence-threshold` pode substituir o
+limiar por execução. O checkpoint YOLO11l não é versionado: obtenha `best.pt` de
+`Trained models.zip`, respeite a licença CC BY-NC-SA 4.0 e coloque-o em
+`models/mootrack360/yolo11l-best.pt`. O cartão falha fechado se o peso não existir ou
+o hash divergir. Para instalar o runtime e reproduzir o procedimento, consulte
+[YOLO11 no app configurável](docs/YOLO11_APP.md).
+
+O checkpoint MooTrack360 tem licença CC BY-NC-SA 4.0 e o runtime Ultralytics usa
+AGPL-3.0 por padrão. A integração local não concede automaticamente direitos de
+distribuição ou uso comercial; confira os requisitos em
+[licenças e distribuição](docs/YOLO11_APP.md#licenças-antes-de-distribuir).
 
 Ao processar um arquivo com FPS válido, `--annotated` e `--preview` usam o FPS informado pelo próprio arquivo para manter a velocidade de reprodução. Para RTSP e fontes sem FPS válido, usam o valor de `--fps` (30 por padrão). O FPS de processamento medido em `--run-report` é separado da velocidade de reprodução.
 
@@ -74,7 +92,7 @@ Cada linha do `stdout` ou de `--events` é um objeto JSON independente:
 
 Em gravações, os eventos também incluem `session_id`, `video_offset_ms` e `time_basis: "replay"`. O deslocamento em milissegundos localiza o quadro no arquivo independentemente de quando ele é reproduzido; `occurred_at` continua indicando o horário do replay, não o horário original de captura. Em RTSP, `time_basis` é ao vivo e não há deslocamento no arquivo.
 
-O [contrato candidato v2](docs/CONTRATO_EVENTOS_V2.md) distingue passagens, ocupação e alertas para a futura integração; ele ainda depende de revisão pelo sistema consumidor.
+O [contrato v2](docs/CONTRATO_EVENTOS_V2.md) distingue passagens, ocupação e alertas. O publicador já tem a URL padrão do ERP e a fila persistente; consulte o [guia de publicação](docs/WEBHOOK.md) e o [que falta no backend hospedado](docs/INTEGRACAO_BACKEND.md). A integração em produção depende de o backend publicar a rota, configurar o segredo e vincular a câmera à fazenda.
 
 ## Validação e limites
 
@@ -86,7 +104,7 @@ O [contrato candidato v2](docs/CONTRATO_EVENTOS_V2.md) distingue passagens, ocup
 
 Um hook Git executa esses comandos antes de cada commit e o fluxo de CI repete os testes. Vídeos, modelos, eventos locais e credenciais ficam fora do Git.
 
-Os testes cobrem detecção da cena simulada, contagem nos dois sentidos, reprodução de AVI até JSON e vídeo anotado, e formato de entrada do adaptador YOLOX. Neste ambiente, a captura da janela Godot foi verificada com curral vazio (80 quadros, zero contagens) e com duas vacas visíveis; uma reprodução com a porteira produziu uma passagem. Isso demonstra a integração, não precisão em fazenda. Sobreposição de animais, mudança de ângulo e câmera RTSP ainda exigem avaliação com dados reais.
+Os testes cobrem o pipeline configurável, model cards, YOLO11/RT-DETR, ByteTrack, contagem nos dois sentidos, reprodução de vídeo até eventos anotados e o adaptador YOLOX legado. Neste ambiente, a captura da janela Godot foi verificada com curral vazio (80 quadros, zero contagens) e com duas vacas visíveis; uma reprodução com a porteira produziu uma passagem. Isso demonstra a integração, não precisão em fazenda. Sobreposição de animais, mudança de ângulo e câmera RTSP ainda exigem avaliação com dados reais.
 
 O procedimento e as métricas para essa avaliação estão em [docs/VALIDACAO.md](docs/VALIDACAO.md).
 
@@ -113,17 +131,26 @@ para um receptor HTTP, consulte [docs/DEMONSTRACAO_VIDEO_REAL.md](docs/DEMONSTRA
 A estimativa de ocupação por região, com eventos JSON v2, está em
 [docs/OCUPACAO.md](docs/OCUPACAO.md).
 
-A comparação YOLOX-S/Tiny e a configuração de threads de CPU estão em
-[docs/DETECTOR_CPU.md](docs/DETECTOR_CPU.md).
+Os registros históricos da comparação YOLOX-S/Tiny e da configuração de threads de CPU estão em
+[docs/DETECTOR_CPU.md](docs/DETECTOR_CPU.md); YOLOX já não é o detector principal.
 
 A bateria reproduzível de parâmetros, as definições de revocação e permanência,
 e o perfil que atingiu as metas locais de 60%/70% estão em
 [docs/BATERIA_DETECCAO.md](docs/BATERIA_DETECCAO.md). Os resultados medidos são
 restritos aos trechos declarados, sem homologação em campo.
 
-A avaliação contínua diurna/noturna de pelo menos 30 minutos, com download,
-checkpoints e métricas por minuto/animal, está em
+A avaliação longa concluída de video3/video4 com YOLO11l, os resultados e os
+critérios que ainda falharam estão em
 [docs/AVALIACAO_30_MINUTOS.md](docs/AVALIACAO_30_MINUTOS.md).
 
-Para comparar YOLOX, YOLOv8n e RT-DETR nas mesmas janelas e avaliar um perfil
-congelado, consulte [docs/COMPARACAO_DETECTORES.md](docs/COMPARACAO_DETECTORES.md).
+A comparação histórica de YOLOX e RT-DETR está em [docs/COMPARACAO_DETECTORES.md](docs/COMPARACAO_DETECTORES.md). A avaliação atual do checkpoint treinado YOLO11l e o perfil adotado estão em [docs/RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md](docs/RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md).
+
+Para reproduzir o monitoramento geral e a contagem de saída da ordenha em
+gravações públicas independentes, veja [docs/DEMOS_ACADEMICAS.md](docs/DEMOS_ACADEMICAS.md). Os resultados completos de YOLO11l, a comparação de parâmetros e os dois vídeos
+gerados estão em [docs/RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md](docs/RESULTADO_TESTES_MODELOS_PRE_TREINADOS.md).
+
+Os novos vídeos longos externos, licenças e estado de integridade/download estão
+em [docs/DADOS_EXTERNOS_CV.md](docs/DADOS_EXTERNOS_CV.md). Não use os arquivos brutos
+como demo até confirmar que não se sobrepõem ao treinamento e que a cena é adequada.
+O protocolo do teste de uma hora em uma filmagem externa está em
+[docs/VALIDACAO_COWFEEDING_1H.md](docs/VALIDACAO_COWFEEDING_1H.md).

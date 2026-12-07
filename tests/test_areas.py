@@ -34,6 +34,32 @@ def test_load_areas_and_locate_points(tmp_path):
     assert area.authorized_area.locate((0.05, 0.5)) == Location.OUTSIDE
     assert area.authorized_area.locate((0.1, 0.5)) == Location.BOUNDARY
     assert area.regions["bebedouro"].locate((0.3, 0.3)) == Location.INSIDE
+    assert area.excluded_detection_regions == ()
+
+
+def test_load_areas_parses_camera_specific_detection_exclusion(tmp_path):
+    config = area_config()
+    config["sources"][0]["excluded_detection_regions"] = [
+        [[0.8, 0.03], [0.98, 0.03], [0.98, 0.09], [0.8, 0.09]]
+    ]
+    path = tmp_path / "areas.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+
+    area = load_areas(path)["curral-1"]
+
+    assert len(area.excluded_detection_regions) == 1
+    assert area.excluded_detection_regions[0].locate((0.9, 0.06)) == Location.INSIDE
+    assert area.excluded_detection_regions[0].locate((0.5, 0.5)) == Location.OUTSIDE
+
+
+def test_load_areas_rejects_invalid_detection_exclusions(tmp_path):
+    config = area_config()
+    config["sources"][0]["excluded_detection_regions"] = [[[0.8, 0.03], [1.1, 0.03], [0.9, 0.09]]]
+    path = tmp_path / "areas.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="polígono"):
+        load_areas(path)
 
 
 @pytest.mark.parametrize(

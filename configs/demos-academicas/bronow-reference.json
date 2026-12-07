@@ -1,0 +1,6 @@
+{
+  "source_id":"bronow",
+  "access_id":"saida-ordenha",
+  "passages":[{"direction":"out","first_ms":8000,"last_ms":11000}],
+  "basis":"Observação independente do vídeo sem overlays. Um bovino sai do compartimento em primeiro plano, vira à esquerda e cruza a linha. Os animais atrás da grade não cruzam o acesso nesse trecho."
+}

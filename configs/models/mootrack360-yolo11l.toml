@@ -1,0 +1,17 @@
+# Candidate bovine detector. The checkpoint is excluded from Git and must be
+# obtained under CC BY-NC-SA 4.0; its SHA-256 is checked before inference.
+backend = "mootrack360"
+path = "../../models/mootrack360/yolo11l-best.pt"
+source_url = "https://zenodo.org/records/20287681"
+license = "CC BY-NC-SA 4.0"
+sha256 = "f96c38d37b3e2de4f605de7ac6e72b78aadfa8b5f42994504ace50f94b37a5bc"
+input_size = 800
+cattle_class_id = 0
+class_names = ["cow/lying", "cow/standing"]
+confidence_threshold = 0.25
+nms_iou_threshold = 0.7
+max_detections = 100
+tracker_activation_threshold = 0.45
+tracker_lost_buffer = 100
+tracker_matching_threshold = 0.8
+tracker_frame_rate = 10

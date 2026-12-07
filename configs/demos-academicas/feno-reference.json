@@ -1,0 +1,12 @@
+{
+  "reference_width": 540,
+  "reference_height": 960,
+  "region_id": "cocho",
+  "basis": "Quatro quadros originais revisados sem predições. Quatro bovinos distinguíveis ao redor do cocho, incluindo o animal parcialmente encoberto à direita. Caixas manuais aproximadas para as partes visíveis.",
+  "frames": {
+    "0": [[80,463,179,542],[170,462,308,548],[310,463,436,551],[422,468,468,550]],
+    "130": [[85,468,177,548],[173,466,310,550],[310,466,437,552],[423,466,471,550]],
+    "260": [[12,478,110,551],[102,475,244,562],[247,474,365,563],[349,483,409,556]],
+    "390": [[49,470,146,546],[139,470,255,555],[251,474,411,559],[395,484,454,552]]
+  }
+}

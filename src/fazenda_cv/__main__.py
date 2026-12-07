@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from dataclasses import asdict
 from math import isfinite
 from pathlib import Path
 from uuid import uuid4
@@ -14,9 +15,11 @@ from uuid import uuid4
 import cv2
 import numpy as np
 
+from fazenda_cv.alternate_detection import RTDetrCattleDetector, UltralyticsCattleDetector
 from fazenda_cv.areas import annotate_areas, load_areas
 from fazenda_cv.crowding import CrowdingMonitor, load_crowding_rules
 from fazenda_cv.detection import SimulatorCowDetector, YoloXOnnxDetector
+from fazenda_cv.detection_filtering import ExcludedRegionDetector
 from fazenda_cv.domain import CountLine
 from fazenda_cv.integration_events import passage_to_integration_event
 from fazenda_cv.model_qualification import load_model_card
@@ -30,7 +33,8 @@ from fazenda_cv.sources import (
     find_x11_window,
     launch_godot,
 )
-from fazenda_cv.tiled_detection import TiledDetector
+from fazenda_cv.tiled_detection import CroppedDetector, TiledDetector
+from fazenda_cv.tracking import ByteTrackAdapter
 from fazenda_cv.webhook import EventOutbox
 
 
@@ -43,10 +47,15 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--godot", help="Abre e monitora o executável Godot fornecido")
     source.add_argument("--window-id", help="ID hexadecimal de uma janela X11 já aberta")
     source.add_argument("--window-title", help="Parte do título de uma janela X11 já aberta")
-    detector = parser.add_mutually_exclusive_group(required=True)
+    detector = parser.add_mutually_exclusive_group()
     detector.add_argument("--simulator", action="store_true", help="Detecta vacas cinzas do Godot")
     detector.add_argument("--model", help="Modelo bovino YOLOX em ONNX para vídeo real")
-    detector.add_argument("--model-card", type=Path, help="Cartão TOML verificado do modelo YOLOX")
+    detector.add_argument(
+        "--model-card",
+        type=Path,
+        help="Cartão TOML verificado (padrão: MooTrack360 YOLO11l em configs/models)",
+    )
+    parser.add_argument("--tracker", choices=("centroid", "bytetrack"), default="centroid")
     parser.add_argument("--source-id", default="corredor-1")
     parser.add_argument("--areas-config", type=Path)
     parser.add_argument("--occupancy-events", type=Path)
@@ -60,13 +69,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--detection-only", action="store_true", help="Detecta e anota sem emitir passagens"
     )
-    parser.add_argument(
+    line = parser.add_mutually_exclusive_group()
+    line.add_argument(
         "--line",
         nargs=4,
         type=float,
         default=None,
         metavar=("X1", "Y1", "X2", "Y2"),
         help="Linha normalizada; esquerda->direita é entrada",
+    )
+    line.add_argument(
+        "--gate",
+        nargs=4,
+        type=float,
+        metavar=("X1", "Y1", "X2", "Y2"),
+        help="Segmento de acesso normalizado; contabiliza só cruzamentos pelo segmento",
     )
     parser.add_argument(
         "--roi",
@@ -81,14 +98,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--confidence-threshold",
         type=float,
-        default=0.35,
-        help="Confiança mínima da detecção ONNX (padrão: 0.35)",
+        default=None,
+        help="Confiança mínima; sem valor usa o padrão do model card (ou 0.35)",
     )
     parser.add_argument(
         "--tile-size", type=int, default=0, help="Lado dos recortes em pixels; 0 desativa"
     )
     parser.add_argument(
         "--tile-overlap", type=int, default=0, help="Sobreposição entre recortes em pixels"
+    )
+    parser.add_argument(
+        "--inference-roi",
+        nargs=4,
+        type=float,
+        metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+        help="Retângulo normalizado de inferência para vídeo real",
+    )
+    parser.add_argument(
+        "--min-box-area-fraction",
+        type=float,
+        default=0,
+        help="Área mínima de uma caixa como fração da imagem completa",
     )
     parser.add_argument(
         "--fps", type=int, default=30, help="FPS solicitado na captura de janela (padrão: 30)"
@@ -107,6 +137,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--events", type=Path, help="Grava eventos JSONL, além de emitir no stdout")
     parser.add_argument("--run-report", type=Path, help="Resumo operacional JSON da execução")
+    parser.add_argument(
+        "--observations", type=Path, help="Caixas e trajetórias por quadro em JSONL"
+    )
+    parser.add_argument("--credit", help="Crédito da mídia a incluir no vídeo anotado")
     parser.add_argument(
         "--annotated", type=Path, help="Grava vídeo local com linha, caixas e contagens"
     )
@@ -222,6 +256,33 @@ def _output_fps(source: FrameSource, fallback_fps: int) -> float:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    selected_detectors = sum((args.simulator, bool(args.model), bool(args.model_card)))
+    if selected_detectors > 1:
+        parser.error("Escolha apenas --simulator, --model ou --model-card")
+    if not args.simulator and not args.model:
+        args.model_card = args.model_card or (
+            Path(__file__).resolve().parents[2] / "configs/models/mootrack360-yolo11l.toml"
+        )
+    if args.gate and (args.detection_only or args.draw_line or not args.access_id):
+        parser.error("--gate exige --access-id e o modo de contagem sem --draw-line")
+    if args.observations:
+        reserved_paths = (
+            args.source,
+            args.model,
+            args.model_card,
+            args.areas_config,
+            args.crowding_config,
+            args.events,
+            args.occupancy_events,
+            args.alert_events,
+            args.outbox,
+            args.annotated,
+            args.run_report,
+        )
+        if any(
+            path and Path(path).resolve() == args.observations.resolve() for path in reserved_paths
+        ):
+            parser.error("--observations exige um caminho exclusivo")
     if args.occupancy_events and not args.areas_config:
         parser.error("occupancy-events exige areas-config")
     if args.alert_events:
@@ -264,9 +325,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("fps, largura e altura devem ser positivos")
     if args.max_frames < 0:
         parser.error("max-frames não pode ser negativo")
-    if not 0 < args.confidence_threshold <= 1:
-        parser.error("confidence-threshold deve estar entre 0 (exclusivo) e 1")
-    if args.simulator and args.confidence_threshold != 0.35:
+    if args.simulator and args.confidence_threshold is not None:
         parser.error("--confidence-threshold exige um modelo ONNX")
     if (
         args.tile_size < 0
@@ -275,14 +334,15 @@ def main(argv: list[str] | None = None) -> int:
         or (args.tile_size and args.tile_overlap >= args.tile_size)
     ):
         parser.error("tile-size deve ser positivo e tile-overlap menor que tile-size")
-    if args.tile_size and args.simulator:
-        parser.error("--tile-size exige um modelo ONNX")
+    if (args.tile_size or args.inference_roi or args.min_box_area_fraction) and args.simulator:
+        parser.error("Recorte e área mínima de detecção exigem um modelo para vídeo real")
     if args.tile_size and args.max_width:
         parser.error("Use --max-width 0 com --tile-size para preservar a resolução")
     if args.simulator and args.source and args.source.lower().startswith(("rtsp://", "rtsps://")):
         parser.error("Use um modelo ONNX para câmera real; --simulator exige cena fixa Godot")
     if args.model and not Path(args.model).is_file():
         parser.error("O modelo ONNX informado não existe")
+    card = None
     if args.model_card:
         try:
             card = load_model_card(args.model_card)
@@ -291,28 +351,81 @@ def main(argv: list[str] | None = None) -> int:
         args.model = str(card.path)
         args.input_size = card.input_size
         args.class_id = card.cattle_class_id
+    if args.confidence_threshold is None:
+        args.confidence_threshold = card.confidence_threshold if card else 0.35
+    if not 0 < args.confidence_threshold <= 1:
+        parser.error("confidence-threshold deve estar entre 0 (exclusivo) e 1")
 
-    coordinates = args.line or ((0.34, 0.32, 0.34, 0.13) if args.simulator else (0.5, 1, 0.5, 0))
-    line = CountLine((coordinates[0], coordinates[1]), (coordinates[2], coordinates[3]))
-    detector = (
-        SimulatorCowDetector(tuple(args.roi))
-        if args.simulator
-        else YoloXOnnxDetector(
-            args.model,
-            args.input_size,
-            args.class_id,
-            confidence_threshold=args.confidence_threshold,
-            cpu_threads=args.cpu_threads,
-        )
+    coordinates = (
+        args.gate or args.line or ((0.34, 0.32, 0.34, 0.13) if args.simulator else (0.5, 1, 0.5, 0))
     )
+    try:
+        line = CountLine((coordinates[0], coordinates[1]), (coordinates[2], coordinates[3]))
+        if args.simulator:
+            detector = SimulatorCowDetector(tuple(args.roi))
+        elif card and card.backend == "mootrack360":
+            detector = UltralyticsCattleDetector(
+                card.path,
+                card.sha256,
+                card.input_size,
+                args.confidence_threshold,
+                args.cpu_threads,
+                mootrack_classes=card.class_names,
+                nms_iou=card.nms_iou_threshold,
+                max_detections=card.max_detections,
+            )
+        elif card and card.backend == "rtdetr":
+            detector = RTDetrCattleDetector(
+                card.path,
+                card.sha256,
+                args.confidence_threshold,
+                args.cpu_threads,
+                expected_size=card.input_size,
+                expected_class=card.cattle_class_id,
+                expected_names=card.class_names,
+                suppress_duplicates=True,
+            )
+        else:
+            detector = YoloXOnnxDetector(
+                args.model,
+                args.input_size,
+                args.class_id,
+                confidence_threshold=args.confidence_threshold,
+                cpu_threads=args.cpu_threads,
+            )
+        tracker = (
+            ByteTrackAdapter(
+                track_activation_threshold=card.tracker_activation_threshold if card else 0.25,
+                lost_track_buffer=card.tracker_lost_buffer if card else 30,
+                minimum_matching_threshold=card.tracker_matching_threshold if card else 0.8,
+                frame_rate=card.tracker_frame_rate if card else args.fps,
+            )
+            if args.tracker == "bytetrack"
+            else None
+        )
+    except ImportError as error:
+        parser.error(f"Dependência de inferência ausente: {error}")
+    except (ValueError, RuntimeError, OSError) as error:
+        parser.error(str(error))
     if args.tile_size:
         detector = TiledDetector(detector, args.tile_size, args.tile_overlap)
+    if args.inference_roi or args.min_box_area_fraction:
+        try:
+            detector = CroppedDetector(
+                detector,
+                tuple(args.inference_roi or (0, 0, 1, 1)),
+                min_box_area_fraction=args.min_box_area_fraction,
+            )
+        except ValueError as error:
+            parser.error(str(error))
     area = None
     if args.areas_config:
         try:
             area = load_areas(args.areas_config)[args.source_id]
         except (OSError, ValueError, KeyError) as error:
             parser.error(f"Áreas inválidas: {error}")
+    if area and area.excluded_detection_regions:
+        detector = ExcludedRegionDetector(detector, area.excluded_detection_regions)
     crowding = None
     if args.crowding_config and area is not None:
         try:
@@ -321,7 +434,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError) as error:
             parser.error(f"Regras de aglomeração inválidas: {error}")
-    pipeline = CvPipeline(detector, args.source_id, line, count_passages=not args.detection_only)
+    pipeline = CvPipeline(
+        detector,
+        args.source_id,
+        line,
+        tracker,
+        count_passages=not args.detection_only,
+        bounded_passage=bool(args.gate),
+    )
     report = RunReport(args.source_id, detector.model_version)
     outbox = EventOutbox(args.outbox) if args.outbox else None
     live_session = str(uuid4())
@@ -331,8 +451,10 @@ def main(argv: list[str] | None = None) -> int:
     event_file = None
     occupancy_file = None
     alert_file = None
+    observation_file = None
     frame_stream = None
     frames = 0
+    last_passage = None
     started = time.monotonic()
     try:
         if args.occupancy_events:
@@ -341,6 +463,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.alert_events:
             args.alert_events.parent.mkdir(parents=True, exist_ok=True)
             alert_file = args.alert_events.open("w", encoding="utf-8")
+        if args.observations:
+            args.observations.parent.mkdir(parents=True, exist_ok=True)
+            observation_file = args.observations.open("w", encoding="utf-8")
         source: FrameSource
         if args.godot:
             game = launch_godot(args.godot)
@@ -389,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
                 cv2.destroyWindow("Fazenda CV - aguardando calibracao")
                 line, frame = _draw_line(frame, frame_stream)
                 pipeline = CvPipeline(
-                    detector, args.source_id, line, count_passages=not args.detection_only
+                    detector, args.source_id, line, tracker, count_passages=not args.detection_only
                 )
                 started = time.monotonic()
                 print(
@@ -432,7 +557,23 @@ def main(argv: list[str] | None = None) -> int:
                             outbox.enqueue(alert_payload)
             report.record_frame(len(result.detections), len(result.events))
             frames += 1
+            if observation_file:
+                observation_file.write(
+                    json.dumps(
+                        {
+                            "frame": frames,
+                            "video_offset_ms": sample.video_offset_ms,
+                            "width": frame.shape[1],
+                            "height": frame.shape[0],
+                            "detections": [asdict(detection) for detection in result.detections],
+                            "tracks": [asdict(track) for track in result.tracks],
+                        },
+                        allow_nan=False,
+                    )
+                    + "\n"
+                )
             for event in result.events:
+                last_passage = event
                 if outbox:
                     wrapped = passage_to_integration_event(
                         event, access_id=args.access_id, session_id=live_session
@@ -448,6 +589,18 @@ def main(argv: list[str] | None = None) -> int:
                 if area:
                     image = annotate_areas(image, area)
                 height, width = image.shape[:2]
+                if args.gate and last_passage and last_passage.video_offset_ms is not None:
+                    offset = sample.video_offset_ms
+                    if offset is not None and offset - last_passage.video_offset_ms < 2200:
+                        direction = "Entrada" if last_passage.direction == "in" else "Saida"
+                        elapsed_video = last_passage.video_offset_ms / 1000
+                        label = f"{direction} #{last_passage.track_id} | {elapsed_video:.2f}s"
+                        cv2.putText(image, label, (8, 96), 0, 0.65, (0, 0, 0), 4, cv2.LINE_AA)
+                        cv2.putText(image, label, (8, 96), 0, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+                if args.credit:
+                    point = (8, height - (29 if area else 10))
+                    cv2.putText(image, args.credit, point, 0, 0.45, (0, 0, 0), 3, cv2.LINE_AA)
+                    cv2.putText(image, args.credit, point, 0, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
                 output_fps = _output_fps(source, args.fps)
                 if args.annotated:
                     if writer is None:
@@ -497,6 +650,8 @@ def main(argv: list[str] | None = None) -> int:
             occupancy_file.close()
         if alert_file:
             alert_file.close()
+        if observation_file:
+            observation_file.close()
         if event_file:
             event_file.close()
         if game:
@@ -519,10 +674,23 @@ def main(argv: list[str] | None = None) -> int:
                 "duration_seconds": args.duration_seconds,
                 "frame_step": args.frame_step,
                 "confidence_threshold": args.confidence_threshold,
+                "nms_iou_threshold": card.nms_iou_threshold if card else None,
+                "max_detections": card.max_detections if card else None,
+                "tracker_activation_threshold": (
+                    card.tracker_activation_threshold if card else None
+                ),
+                "tracker_lost_buffer": card.tracker_lost_buffer if card else None,
+                "tracker_matching_threshold": (card.tracker_matching_threshold if card else None),
+                "tracker_frame_rate": card.tracker_frame_rate if card else None,
                 "cpu_threads": args.cpu_threads,
                 "tile_size": args.tile_size,
                 "tile_overlap": args.tile_overlap,
+                "inference_roi": args.inference_roi,
+                "min_box_area_fraction": args.min_box_area_fraction,
                 "detection_only": args.detection_only,
+                "tracker": args.tracker,
+                "gate": args.gate,
+                "access_id": args.access_id,
             },
         )
     return 0

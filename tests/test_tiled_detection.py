@@ -5,7 +5,7 @@ import pytest
 
 from fazenda_cv.__main__ import build_parser, main
 from fazenda_cv.domain import Detection
-from fazenda_cv.tiled_detection import TiledDetector
+from fazenda_cv.tiled_detection import CroppedDetector, TiledDetector
 
 
 def coordinate_frame(width: int, height: int) -> np.ndarray:
@@ -25,6 +25,18 @@ class LocalBoxDetector:
         y, x = int(frame[0, 0, 1]), int(frame[0, 0, 0])
         self.crops.append((x, y, frame.shape[1], frame.shape[0]))
         return [Detection(1, 1, 2, 2, 0.9, 19)]
+
+
+def test_inference_roi_preserves_original_box_coordinates():
+    base = LocalBoxDetector()
+    detector = CroppedDetector(base, (0.2, 0.3, 0.8, 0.7))
+    assert detector.detect(coordinate_frame(10, 10)) == [Detection(3, 4, 4, 5, 0.9, 19)]
+    assert base.crops == [(2, 3, 6, 4)]
+
+
+def test_minimum_box_area_uses_the_full_frame():
+    detector = CroppedDetector(LocalBoxDetector(), (0.2, 0.3, 0.8, 0.7), min_box_area_fraction=0.02)
+    assert not detector.detect(coordinate_frame(10, 10))
 
 
 def test_tile_boundaries_and_global_coordinates():

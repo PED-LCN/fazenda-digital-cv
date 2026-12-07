@@ -9,6 +9,8 @@ __pycache__/
 .env.*
 !example.env
 models/
+!configs/models/
+!configs/models/*.toml
 datasets/
 videos/
 artifacts/

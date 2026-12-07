@@ -1,4 +1,4 @@
-"""Download official long videos, extract safely, calibrate on video1, evaluate video3/4."""
+"""Evaluate the frozen pretrained MooTrack360 YOLO11l detector on ETH video3/4."""
 
 from __future__ import annotations
 
@@ -15,11 +15,9 @@ from urllib.request import Request, urlopen
 
 import cv2
 
-from fazenda_cv.cattle_labels import read_cattle_frame
-from fazenda_cv.detection import YoloXOnnxDetector
-from fazenda_cv.detection_benchmark import FrameObservation, combine_scores, score_sequence
+from fazenda_cv.alternate_detection import UltralyticsCattleDetector
 from fazenda_cv.long_evaluation import evaluate_video, file_hash, write_json
-from fazenda_cv.tiled_detection import TiledDetector
+from fazenda_cv.model_qualification import load_model_card
 
 EXPECTED_SIZE = 8263032538
 EXPECTED_MD5 = "7aab872f1117aa46317b370b7f53b91d"
@@ -117,105 +115,62 @@ def download_archive(archive: Path, output: Path) -> dict:
     return evidence
 
 
-def calibrate(root: Path, models: Path, output: Path) -> dict:
+def frozen_configuration(model_card: Path, threads: int) -> tuple[dict, object]:
+    """Use the independently qualified model card as-is; never tune held-out videos."""
+    card = load_model_card(model_card)
+    if card.backend != "mootrack360":
+        raise ValueError("A avaliação longa exige o model card MooTrack360 YOLO11l")
+    return (
+        dict(
+            backend=card.backend,
+            model=str(card.path),
+            model_sha256=card.sha256,
+            model_card=str(model_card.resolve()),
+            model_card_sha256=file_hash(model_card),
+            source_url=card.source_url,
+            license=card.license,
+            input_size=card.input_size,
+            class_names=list(card.class_names),
+            confidence_threshold=card.confidence_threshold,
+            nms_iou_threshold=card.nms_iou_threshold,
+            max_detections=card.max_detections,
+            cpu_threads=threads,
+            inference_region="full_frame",
+            parameters_source="MooTrack360 model card; no held-out test tuning",
+        ),
+        card,
+    )
+
+
+def create_detector(card, configuration: dict) -> UltralyticsCattleDetector:
+    return UltralyticsCattleDetector(
+        card.path,
+        card.sha256,
+        card.input_size,
+        card.confidence_threshold,
+        configuration["cpu_threads"],
+        mootrack_classes=card.class_names,
+        nms_iou=card.nms_iou_threshold,
+        max_detections=card.max_detections,
+    )
+
+
+def freeze_configuration(configuration: dict, output: Path) -> None:
     checkpoint = output / "frozen_configuration.json"
     if checkpoint.exists():
-        return json.loads(checkpoint.read_text())
-    video = root / "tracking_new/video1/video1.mp4"
-    labels = video.parent / "labels"
-    capture = cv2.VideoCapture(str(video))
-    if not capture.isOpened():
-        raise OSError("Vídeo de desenvolvimento indisponível")
-    count = len(list(labels.glob("frame_*.txt")))
-    width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    starts = (0, count // 2, max(0, count - 5))
-    samples = [[] for _ in starts]
-    try:
-        for index in range(count):
-            if not capture.grab():
-                raise OSError(f"Vídeo de desenvolvimento truncado no quadro {index + 1}")
-            for group, first in enumerate(starts):
-                if first <= index < first + 5:
-                    ok, image = capture.retrieve()
-                    if not ok:
-                        raise OSError("Quadro de desenvolvimento não decodificável")
-                    expected = read_cattle_frame(
-                        labels / f"frame_{index:06d}.txt", index + 1, width, height
-                    )
-                    samples[group].append((index + 1, image, expected))
-        if capture.read()[0]:
-            raise ValueError("Há quadros de desenvolvimento sem rótulos")
-    finally:
-        capture.release()
-    results = []
-    for name, size, tile in [("tiny", 416, 0), ("s", 640, 0), ("s", 640, 1280), ("s", 640, 960)]:
-        model = models / f"yolox_{name}.onnx"
-        detector = YoloXOnnxDetector(
-            str(model), input_size=size, confidence_threshold=0.03, cpu_threads=4
-        )
-        if tile:
-            detector = TiledDetector(detector, tile, 128)
-        proposals = [
-            [(number, gt, detector.detect(image)) for number, image, gt in window]
-            for window in samples
-        ]
-        for threshold in (0.35, 0.2, 0.1, 0.05):
-            scores = [
-                score_sequence(
-                    [
-                        FrameObservation(n, gt, [b for b in boxes if b.confidence >= threshold])
-                        for n, gt, boxes in window
-                    ]
-                )
-                for window in proposals
-            ]
-            config = dict(
-                model=str(model),
-                input_size=size,
-                confidence_threshold=threshold,
-                model_sha256=file_hash(model),
-                cpu_threads=4,
-                tile_size=tile,
-                overlap=128 if tile else 0,
-            )
-            results.append(dict(configuration=config, score=combine_scores(scores), windows=scores))
-    eligible = [
-        r for r in results if r["score"]["target_met"] and (r["score"]["precision"] or 0) >= 0.6
-    ]
-    selected = max(
-        eligible or results,
-        key=lambda r: (
-            (r["score"]["precision"] or 0)
-            if eligible
-            else (r["score"]["recall"] or 0) + (r["score"]["retention"] or 0)
-        ),
-    )
-    write_json(
-        output / "development_video1.json",
-        dict(
-            results=results,
-            selected=selected,
-            video_sha256=file_hash(video),
-            windows=[[w[0][0], w[-1][0]] for w in samples],
-        ),
-    )
-    write_json(checkpoint, selected["configuration"])
-    return selected["configuration"]
+        previous = json.loads(checkpoint.read_text())
+        if previous != configuration:
+            raise ValueError("A configuração congelada deste trabalho não pode mudar")
+    else:
+        write_json(checkpoint, configuration)
 
 
-def evaluate_selected(root: Path, models: Path, output: Path, identity: str) -> dict:
-    configuration = calibrate(root, models, output)
-    if file_hash(Path(configuration["model"])) != configuration["model_sha256"]:
-        raise ValueError("Pesos diferem da configuração congelada")
-    detector = YoloXOnnxDetector(
-        configuration["model"],
-        input_size=configuration["input_size"],
-        confidence_threshold=configuration["confidence_threshold"],
-        cpu_threads=4,
-    )
-    if configuration["tile_size"]:
-        detector = TiledDetector(detector, configuration["tile_size"], configuration["overlap"])
+def evaluate_selected(root: Path, model_card: Path, output: Path, identity: str) -> dict:
+    if identity not in {"video3", "video4"}:
+        raise ValueError("A avaliação reservada aceita somente video3 e video4")
+    configuration, card = frozen_configuration(model_card, threads=2)
+    freeze_configuration(configuration, output)
+    detector = create_detector(card, configuration)
     video = root / f"tracking_new/{identity}/{identity}.mp4"
     result = evaluate_video(
         video, video.parent / "labels", detector, output / f"{identity}.sqlite3", configuration
@@ -236,7 +191,7 @@ def evaluate_selected(root: Path, models: Path, output: Path, identity: str) -> 
     return result
 
 
-def run(archive: Path, root: Path, models: Path, output: Path) -> None:
+def run(archive: Path, root: Path, model_card: Path, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     write_json(
         output / "job.json",
@@ -246,62 +201,82 @@ def run(archive: Path, root: Path, models: Path, output: Path) -> None:
             videos=["video3", "video4"],
             all_frames=True,
             download_expected_bytes=EXPECTED_SIZE,
-            development_video="video1",
+            model_card=str(model_card),
+            detector="MooTrack360 YOLO11l pretrained",
+            test_videos=["video3", "video4"],
             scene_review_required=True,
         ),
     )
-    futures = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
+        # Existing verified extraction is reused. The archive is still checksum
+        # verified before its results can be described as a completed evaluation.
         download = pool.submit(download_archive, archive, output)
-        stream = GrowingArchive(archive, download)
-        try:
-            with tarfile.open(fileobj=stream, mode="r|gz") as tar:
-                for member in tar:
-                    parts = PurePosixPath(member.name).parts
-                    if (
-                        not member.isfile()
-                        or len(parts) < 3
-                        or parts[0] != "tracking_new"
-                        or parts[1] not in {"video1", "video3", "video4"}
-                        or ".." in parts
-                    ):
-                        continue
-                    relative = Path(*parts)
-                    destination = root / relative
-                    if destination.suffix.lower() not in {".txt", ".mp4"}:
-                        continue
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    if not destination.exists() or destination.stat().st_size != member.size:
-                        source = tar.extractfile(member)
-                        if source is None:
-                            raise OSError("Membro de arquivo indisponível")
-                        temporary = destination.with_suffix(destination.suffix + ".part")
-                        with source, temporary.open("wb") as target:
-                            shutil.copyfileobj(source, target, length=1024 * 1024)
-                        if temporary.stat().st_size != member.size:
-                            raise OSError("Extração incompleta")
-                        temporary.replace(destination)
-                    if destination.suffix.lower() == ".mp4":
-                        identity = parts[1]
-                        write_json(
-                            output / f"{identity}_source.json",
-                            dict(
-                                path=str(destination),
-                                sha256=file_hash(destination),
-                                bytes=member.size,
-                                archive_verified=download.done(),
-                            ),
-                        )
-                        if identity == "video1":
-                            calibrate(root, models, output)
-                        else:
-                            futures[identity] = pool.submit(
-                                evaluate_selected, root, models, output, identity
-                            )
-                        if identity == "video4":
-                            break
+        extracted = all(
+            (root / f"tracking_new/{identity}/{identity}.mp4").is_file()
+            and (root / f"tracking_new/{identity}/labels/frame_000000.txt").is_file()
+            for identity in ("video3", "video4")
+        )
+        if extracted:
             integrity = download.result()
-            results = {name: future.result() for name, future in futures.items()}
+            configuration, _ = frozen_configuration(model_card, threads=2)
+            freeze_configuration(configuration, output)
+            results = {
+                identity: evaluate_selected(root, model_card, output, identity)
+                for identity in ("video3", "video4")
+            }
+        else:
+            stream = GrowingArchive(archive, download)
+            found_videos = set()
+            try:
+                with tarfile.open(fileobj=stream, mode="r|gz") as tar:
+                    for member in tar:
+                        parts = PurePosixPath(member.name).parts
+                        if (
+                            not member.isfile()
+                            or len(parts) < 3
+                            or parts[0] != "tracking_new"
+                            or parts[1] not in {"video3", "video4"}
+                            or ".." in parts
+                        ):
+                            continue
+                        relative = Path(*parts)
+                        destination = root / relative
+                        if destination.suffix.lower() not in {".txt", ".mp4"}:
+                            continue
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        if not destination.exists() or destination.stat().st_size != member.size:
+                            source = tar.extractfile(member)
+                            if source is None:
+                                raise OSError("Membro de arquivo indisponível")
+                            temporary = destination.with_suffix(destination.suffix + ".part")
+                            with source, temporary.open("wb") as target:
+                                shutil.copyfileobj(source, target, length=1024 * 1024)
+                            if temporary.stat().st_size != member.size:
+                                raise OSError("Extração incompleta")
+                            temporary.replace(destination)
+                        if destination.suffix.lower() == ".mp4":
+                            identity = parts[1]
+                            write_json(
+                                output / f"{identity}_source.json",
+                                dict(
+                                    path=str(destination),
+                                    sha256=file_hash(destination),
+                                    bytes=member.size,
+                                ),
+                            )
+                            found_videos.add(identity)
+                integrity = download.result()
+                configuration, _ = frozen_configuration(model_card, threads=2)
+                freeze_configuration(configuration, output)
+                if found_videos != {"video3", "video4"}:
+                    raise ValueError("Pacote não contém os dois vídeos reservados")
+                results = {
+                    identity: evaluate_selected(root, model_card, output, identity)
+                    for identity in ("video3", "video4")
+                }
+            except BaseException:
+                raise
+        try:
             if set(results) != {"video3", "video4"}:
                 raise ValueError("Pacote não contém os dois testes")
             write_json(
@@ -338,7 +313,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--models", type=Path, required=True)
+    parser.add_argument(
+        "--model-card",
+        type=Path,
+        default=Path("configs/models/mootrack360-yolo11l.toml"),
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -347,12 +326,24 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise RuntimeError("Já existe uma avaliação em execução nesta pasta") from error
-        run(
-            args.archive.resolve(),
-            args.data.resolve(),
-            args.models.resolve(),
-            args.output.resolve(),
-        )
+        try:
+            run(
+                args.archive.resolve(),
+                args.data.resolve(),
+                args.model_card.resolve(),
+                args.output.resolve(),
+            )
+        except BaseException as error:
+            write_json(
+                args.output.resolve() / "job.json",
+                dict(
+                    status="interrupted",
+                    error_type=type(error).__name__,
+                    message=str(error),
+                    resume="Execute novamente o mesmo comando; checkpoints serão preservados",
+                ),
+            )
+            raise
 
 
 if __name__ == "__main__":

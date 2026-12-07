@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from fazenda_cv.domain import Detection
+from fazenda_cv.tiled_detection import suppress_overlaps
 
 
 def cattle_boxes(
@@ -35,8 +36,19 @@ def cattle_boxes(
     return detections
 
 
-class YoloV8CattleDetector:
-    def __init__(self, path: Path, digest: str, size: int, confidence: float, threads: int) -> None:
+class UltralyticsCattleDetector:
+    def __init__(
+        self,
+        path: Path,
+        digest: str,
+        size: int,
+        confidence: float,
+        threads: int,
+        *,
+        mootrack_classes: tuple[str, ...] | None = None,
+        nms_iou: float = 0.45,
+        max_detections: int = 300,
+    ) -> None:
         import torch
         from ultralytics import YOLO
 
@@ -44,11 +56,21 @@ class YoloV8CattleDetector:
         # NumPy inputs to Ultralytics are BGR; the library handles RGB conversion.
         self.model = YOLO(str(path), task="detect")
         names = self.model.names
-        if len(names) != 1 or str(names[0]).lower() not in {"cow", "cattle"}:
+        if mootrack_classes is not None:
+            if names != dict(enumerate(mootrack_classes)) or set(names.values()) != {
+                "cow/lying",
+                "cow/standing",
+            }:
+                raise ValueError("As classes de postura do MooTrack360 divergem do model card")
+        elif len(names) != 1 or str(names[0]).lower() not in {"cow", "cattle"}:
             raise ValueError("O checkpoint YOLOv8 deve ter uma única classe bovina")
-        self.model_version = f"yolov8:sha256:{digest[:12]}"
+        self.class_ids = list(names)
+        backend = "mootrack360" if mootrack_classes is not None else "yolov8"
+        self.model_version = f"{backend}:sha256:{digest[:12]}"
         self.size = size
         self.confidence = confidence
+        self.nms_iou = nms_iou
+        self.max_detections = max_detections
 
     def detect(self, frame: np.ndarray) -> list[Detection]:
         if not frame.size:
@@ -58,22 +80,38 @@ class YoloV8CattleDetector:
             device="cpu",
             imgsz=self.size,
             conf=self.confidence,
-            iou=0.45,
-            classes=[0],
+            iou=self.nms_iou,
+            classes=self.class_ids,
+            max_det=self.max_detections,
+            agnostic_nms=len(self.class_ids) > 1,
             verbose=False,
         )[0].boxes
         return cattle_boxes(
             frame,
             result.xyxy.tolist(),
             result.conf.tolist(),
-            result.cls.tolist(),
+            (0 if label in self.class_ids else -1 for label in result.cls.tolist()),
             0,
             self.confidence,
         )
 
 
+YoloV8CattleDetector = UltralyticsCattleDetector
+
+
 class RTDetrCattleDetector:
-    def __init__(self, path: Path, digest: str, confidence: float, threads: int) -> None:
+    def __init__(
+        self,
+        path: Path,
+        digest: str,
+        confidence: float,
+        threads: int,
+        *,
+        expected_class: int | None = None,
+        expected_size: int | None = None,
+        expected_names: tuple[str, ...] | None = None,
+        suppress_duplicates: bool = False,
+    ) -> None:
         import torch
         from transformers import RTDetrForObjectDetection, RTDetrImageProcessor
 
@@ -86,6 +124,17 @@ class RTDetrCattleDetector:
         (self.class_id,) = (
             i for i, name in self.model.config.id2label.items() if name.lower() == "cow"
         )
+        if expected_class is not None and self.class_id != expected_class:
+            raise ValueError("A classe bovina do RT-DETR diverge do model card")
+        names = self.model.config.id2label
+        if expected_names is not None and dict(enumerate(expected_names)) != names:
+            raise ValueError("O mapa de classes do RT-DETR diverge do model card")
+        if expected_size is not None and self.processor.size != {
+            "width": expected_size,
+            "height": expected_size,
+        }:
+            raise ValueError("O tamanho de entrada do RT-DETR diverge do model card")
+        self.suppress_duplicates = suppress_duplicates
         self.confidence = confidence
         self.model_version = f"rtdetr:sha256:{digest[:12]}"
 
@@ -100,7 +149,7 @@ class RTDetrCattleDetector:
             result = self.processor.post_process_object_detection(
                 outputs, target_sizes=[(height, width)], threshold=self.confidence
             )[0]
-        return cattle_boxes(
+        detections = cattle_boxes(
             frame,
             result["boxes"].tolist(),
             result["scores"].tolist(),
@@ -108,3 +157,4 @@ class RTDetrCattleDetector:
             self.class_id,
             self.confidence,
         )
+        return suppress_overlaps(detections) if self.suppress_duplicates else detections

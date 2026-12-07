@@ -32,15 +32,32 @@ def test_output_fps_falls_back_without_file_metadata():
     assert _output_fps(source, 30) == 10.0
 
 
-def test_selected_segment_preserves_original_offsets_and_output_speed(tmp_path):
+def test_selected_segment_seeks_and_preserves_original_offsets_and_speed(tmp_path, monkeypatch):
     video = tmp_path / "segment.avi"
     writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
     assert writer.isOpened()
     for _ in range(30):
         writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
     writer.release()
+    original_capture = cv2.VideoCapture
+    positions = []
+
+    class CaptureProbe:
+        def __init__(self):
+            self.capture = original_capture()
+
+        def __getattr__(self, name):
+            return getattr(self.capture, name)
+
+        def set(self, property_id, value):
+            if property_id == cv2.CAP_PROP_POS_FRAMES:
+                positions.append(value)
+            return self.capture.set(property_id, value)
+
+    monkeypatch.setattr(cv2, "VideoCapture", CaptureProbe)
     source = OpenCVSource(str(video), start_seconds=1, duration_seconds=1, frame_step=2)
     frames = list(source.frames())
+    assert positions == [10]
     assert [f.video_offset_ms for f in frames] == [1000, 1200, 1400, 1600, 1800]
     assert _output_fps(source, 30) == 5
 

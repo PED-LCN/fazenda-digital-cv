@@ -9,7 +9,7 @@ import pytest
 
 from fazenda_cv.__main__ import main
 from fazenda_cv.detection import SimulatorCowDetector, YoloXOnnxDetector
-from fazenda_cv.domain import CountLine, Direction
+from fazenda_cv.domain import CountLine, Detection, Direction
 from fazenda_cv.pipeline import CvPipeline
 
 
@@ -63,6 +63,35 @@ def test_detection_only_does_not_emit_passages() -> None:
     assert result.detections
     assert pipeline.counter.in_count == 0
     assert pipeline.counter.out_count == 0
+
+
+def test_annotation_places_confidence_and_track_id_on_the_detected_cow():
+    class Detector:
+        model_version = "test:overlay"
+
+        def detect(self, _frame):
+            return [Detection(100, 100, 180, 180, 0.92, 0)]
+
+    pipeline = CvPipeline(Detector(), "camera-1", count_passages=False)
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+    result = pipeline.process(frame)
+
+    annotated = pipeline.annotate(frame, result)
+
+    assert annotated[82, 105].tolist() == [24, 29, 32]
+    assert annotated[99, 100].any()
+    assert frame.sum() == 0
+
+
+def test_passage_line_is_rendered_as_a_translucent_band():
+    pipeline = CvPipeline(SimulatorCowDetector(min_area=30), "camera-1")
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+
+    annotated = pipeline.annotate(frame, pipeline.process(frame))
+
+    assert annotated[120, 154].sum() > 0
+    assert annotated[120, 168].sum() == 0
+    assert frame.sum() == 0
 
 
 def test_video_file_to_cv_events_and_annotated_video(tmp_path, capsys) -> None:
